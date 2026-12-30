@@ -1,0 +1,13 @@
+{
+  "repo": "https://github.com/e3kskoy7wqk/Chromium-for-windows-7-REWORK",
+  "commit": "d882474410c21e3decc247bf1a3f8ab943c2817e",
+  "pasta": "chromium-150.0.7871.253",
+  "quantos": 321,
+  "pular": {
+    "1812d0d777dbe2162e88f6a0a205c8b483008626": "wow_helper: só para 32 bits e traz um .exe pronto"
+  },
+  "pular_pastas": ["third_party/swiftshader/"],
+  "sem_estes_arquivos": {
+    "304f0cb3bf1b1409bee44c03731ced9c1217ffd2": ["third_party/blink/renderer/platform/runtime_enabled_features.json5"]
+  }
+}

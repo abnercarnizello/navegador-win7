@@ -1,0 +1,275 @@
+# Compila o motor em etapas encadeadas, em máquinas gratuitas do GitHub. Só começa à mão (Actions > motor > Run workflow).
+# Veja chromium/PLANO.md.
+name: motor
+run-name: "motor: ${{ inputs.modo }}, da etapa ${{ inputs.retomar_da_etapa }}"
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "canario: só a etapa 0 (fonte, patches, gn, base e sandbox). completo: vai até o fim"
+        type: choice
+        options: [canario, completo]
+        default: canario
+      retomar_da_etapa:
+        description: "0 começa do zero. De 1 a 10, continua de outra execução (preencha os dois campos abaixo)"
+        type: choice
+        options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+        default: "0"
+      run_fonte:
+        description: "Ao retomar: número da execução que tem o artifact fonte"
+        type: string
+        default: ""
+      run_saida:
+        description: "Ao retomar da etapa N: número da execução que tem o artifact saida-(N-1)"
+        type: string
+        default: ""
+      processos:
+        description: "Compilações ao mesmo tempo (-j)"
+        type: choice
+        options: ["4", "3", "2"]
+        default: "4"
+permissions:
+  contents: read
+  actions: read # só leitura: baixar os artifacts de uma execução anterior ao retomar
+concurrency:
+  group: motor
+  cancel-in-progress: false
+
+jobs:
+  # Etapa 0, o canário: prova o arriscado antes de gastar um dia. O que ela compila é aproveitado.
+  canario:
+    if: ${{ inputs.retomar_da_etapa == '0' }}
+    runs-on: windows-2022 # disco de 256 GB; o windows-2025 tem 150
+    timeout-minutes: 355
+    outputs:
+      estado: ${{ steps.canario.outputs.estado }}
+    env:
+      PYTHONUTF8: "1"
+      PROCESSOS: ${{ inputs.processos }}
+    steps:
+      - name: Relógio da etapa
+        shell: pwsh
+        run: |
+          "MOTOR_COMECO=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          Get-Volume | Where-Object DriveLetter | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
+          "imagem $env:ImageOS $env:ImageVersion, $([Environment]::ProcessorCount) processadores"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fonte, patches e gn
+        id: preparar
+        run: python chromium/motor.py preparar
+      - name: Compila base, sandbox, chrome_elf e um teste
+        id: canario
+        shell: pwsh
+        run: |
+          python chromium/motor.py compilar --prazo-min 270 -j $env:PROCESSOS --alvos base sandbox/win:sandbox `
+            chrome/chrome_elf:chrome_elf sandbox/win:sbox_unittests
+      - name: Funções do Windows que os binários pedem
+        id: importacoes
+        if: ${{ steps.canario.outputs.estado == 'pronto' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          python chromium/confere_importacoes.py ferramentas C:\m\src\out\Default\chrome_elf.dll C:\m\src\out\Default\sbox_unittests.exe
+      - name: Roda o teste do sandbox
+        id: teste
+        if: ${{ steps.canario.outputs.estado == 'pronto' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: C:\m\src\out\Default\sbox_unittests.exe --gtest_brief=1
+      - name: Guarda
+        id: guardar
+        if: ${{ !cancelled() && steps.preparar.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python chromium/motor.py guardar saida
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python chromium/motor.py guardar fonte --alvo chrome
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.guardar.outcome == 'success' }}
+        with:
+          name: saida-0
+          path: C:\m\saida.zip
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.guardar.outcome == 'success' }}
+        with:
+          name: fonte
+          path: C:\m\fonte.zip
+          compression-level: 0
+          retention-days: 10
+          overwrite: true
+          if-no-files-found: error
+      - name: Resultado do canário
+        shell: pwsh
+        env:
+          ESTADO: ${{ steps.canario.outputs.estado }}
+          IMPORTACOES: ${{ steps.importacoes.outcome }}
+          TESTE: ${{ steps.teste.outcome }}
+        run: |
+          "| Canário | |`n|---|---|`n| compilação | $env:ESTADO |`n| só funções do Windows 7 | $env:IMPORTACOES |`n| teste do sandbox | $env:TESTE |" >> $env:GITHUB_STEP_SUMMARY
+          # O teste do sandbox informa; os outros dois param tudo.
+          if ($env:ESTADO -ne 'pronto' -or $env:IMPORTACOES -ne 'success') { exit 1 }
+
+  e1:
+    needs: canario
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '1' || (inputs.retomar_da_etapa < 1 && needs.canario.result == 'success')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 1
+      anterior: 0
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '1' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e2:
+    needs: e1
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '2' || (inputs.retomar_da_etapa < 2 && needs.e1.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 2
+      anterior: 1
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '2' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e3:
+    needs: e2
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '3' || (inputs.retomar_da_etapa < 3 && needs.e2.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 3
+      anterior: 2
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '3' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e4:
+    needs: e3
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '4' || (inputs.retomar_da_etapa < 4 && needs.e3.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 4
+      anterior: 3
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '4' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e5:
+    needs: e4
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '5' || (inputs.retomar_da_etapa < 5 && needs.e4.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 5
+      anterior: 4
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '5' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e6:
+    needs: e5
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '6' || (inputs.retomar_da_etapa < 6 && needs.e5.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 6
+      anterior: 5
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '6' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e7:
+    needs: e6
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '7' || (inputs.retomar_da_etapa < 7 && needs.e6.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 7
+      anterior: 6
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '7' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e8:
+    needs: e7
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '8' || (inputs.retomar_da_etapa < 8 && needs.e7.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 8
+      anterior: 7
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '8' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e9:
+    needs: e8
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '9' || (inputs.retomar_da_etapa < 9 && needs.e8.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 9
+      anterior: 8
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '9' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  e10:
+    needs: e9
+    if: ${{ !cancelled() && inputs.modo == 'completo' && (inputs.retomar_da_etapa == '10' || (inputs.retomar_da_etapa < 10 && needs.e9.outputs.estado == 'continua')) }}
+    uses: ./.github/workflows/motor-etapa.yml
+    with:
+      etapa: 10
+      anterior: 9
+      run_fonte: ${{ inputs.retomar_da_etapa != '0' && inputs.run_fonte || '' }}
+      run_saida: ${{ inputs.retomar_da_etapa == '10' && inputs.run_saida || '' }}
+      processos: ${{ inputs.processos }}
+
+  fumaca:
+    needs: [e1, e2, e3, e4, e5, e6, e7, e8, e9, e10]
+    if: ${{ !cancelled() && inputs.modo == 'completo' && contains(needs.*.outputs.estado, 'pronto') }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: motor-win64
+          path: baixado
+      - name: Confere e extrai
+        shell: pwsh
+        run: |
+          $soma = ((Get-Content baixado/motor-win64.zip.sha256) -split ' ')[0]
+          if ((Get-FileHash baixado/motor-win64.zip).Hash -ne $soma) { throw 'SHA-256 não confere' }
+          Expand-Archive baixado/motor-win64.zip $env:RUNNER_TEMP/motor
+      - name: Funções do Windows que o motor pede
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP/motor/motor64"
+          python chromium/confere_importacoes.py ferramentas $d/chrome.exe $d/chrome_elf.dll $d/chrome.dll
+      - name: Abre, mede e roda o ponta a ponta
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./chromium/fumaca_motor.ps1 $env:RUNNER_TEMP/motor/motor64 -Saida fumaca
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: fumaca-motor
+          path: fumaca
+          retention-days: 14
+
+  fim:
+    needs: [e1, e2, e3, e4, e5, e6, e7, e8, e9, e10]
+    if: ${{ always() && inputs.modo == 'completo' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Terminou?
+        env:
+          PRONTO: ${{ contains(needs.*.outputs.estado, 'pronto') }}
+        run: |
+          [ "$PRONTO" = true ] && exit 0
+          echo "::error::O motor não ficou pronto nesta execução. Para continuar, rode de novo com retomar_da_etapa = última saida-N que existe + 1."
+          exit 1

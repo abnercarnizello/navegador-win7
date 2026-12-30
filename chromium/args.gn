@@ -1,0 +1,36 @@
+# Primeira compilação: alvo "chrome", tag 150.0.7871.323, Windows 7 x64, com os patches de chromium/patches.
+# Cada linha cita o arquivo que declara o argumento. Quase nada aqui baixa a RAM: o ganho está em patches/ e na base da DLL.
+
+target_os = "win"            # build/config/BUILDCONFIG.gn
+target_cpu = "x64"           # build/config/BUILDCONFIG.gn; o clang usa -msse3, sem AVX (build/config/win/BUILD.gn)
+is_official_build = true     # build/config/BUILDCONFIG.gn; liga otimização e desliga DCHECK
+is_debug = false             # build/config/BUILDCONFIG.gn
+is_component_build = false   # build/config/BUILDCONFIG.gn; uma chrome.dll só
+
+# Tempo e memória de compilação
+symbol_level = 0             # build/config/compiler/compiler.gni; o oficial usaria 2
+blink_symbol_level = 0       # third_party/blink/renderer/config.gni
+v8_symbol_level = 0          # v8/gni/v8.gni
+use_thin_lto = false         # build/config/compiler/compiler.gni; a ligação com LTO não cabe em máquina pequena
+chrome_pgo_phase = 0         # build/config/compiler/pgo/pgo.gni; 2 na próxima, com o perfil baixado: deixa mais rápido
+treat_warnings_as_errors = false   # build/config/compiler/compiler.gni
+clang_use_chrome_plugins = false   # build/config/clang/clang.gni
+
+# Partes que saem
+enable_remoting = false              # remoting/remoting_enable.gni; área de trabalho remota
+enable_openxr = false                # device/vr/buildflags/buildflags.gni; com isto enable_vr também cai
+enable_swiftshader = false           # ui/gl/features.gni; WebGL por software e vk_swiftshader.dll
+dawn_use_built_dxc = false           # third_party/dawn/scripts/dawn_features.gni; dxcompiler.dll, 25 MB em disco
+enable_background_mode = false       # chrome/common/features.gni; não fica rodando depois de fechar
+enable_downgrade_processing = false  # chrome/browser/downgrade/buildflags.gni
+enable_widevine = false              # third_party/widevine/cdm/widevine.gni; já é o padrão
+proprietary_codecs = false           # build/config/features.gni; já é o padrão. Sem vídeo MP4/H.264
+disable_fieldtrial_testing_config = true  # components/variations/service/BUILD.gn; desliga experimentos de teste
+use_official_google_api_keys = false # google_apis/config.gni
+
+# NÃO mexer nesta compilação (motivos no CORTES.md):
+#   enable_extensions=false           o gn gen para num assert
+#   safe_browsing_mode=0, enable_mdns=false, enable_service_discovery=false   exigem remendos
+#   v8_enable_lite_mode=true          tira o JIT: pesado demais para o Celeron 847
+#   enable_backup_ref_ptr_support, win_enable_cfg_guards, v8_enable_sandbox   são proteções
+#   optimize_for_size=true            no Windows não troca o /O2

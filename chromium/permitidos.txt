@@ -1,0 +1,2 @@
+# Arquivos da Microsoft que vêm na árvore do Google e cuja licença, conferida por uma pessoa, permite republicar.
+# Um caminho por linha, a partir de C:\m, com barras normais (src/third_party/...). Vazio até o canário dizer que algum faz falta.

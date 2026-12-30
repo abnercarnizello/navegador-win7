@@ -1,0 +1,15 @@
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3144,6 +3144,12 @@
+       name: "FontMatchAliasesAsLastResort",
+       status: "stable",
+     },
++    {
++      name: "FontSrcLocalMatching",
++      base_feature: "none",
++      // No status, as the web platform runtime enabled feature is controlled by
++      // a Chromium level feature.
++    },
+     {
+       // Kill switch for https://crbug.com/590484039.
+       name: "FontSinglePassTextIntercepts",

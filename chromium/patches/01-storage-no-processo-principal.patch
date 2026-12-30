@@ -1,0 +1,12 @@
+--- a/content/browser/storage_partition_impl.cc
++++ b/content/browser/storage_partition_impl.cc
+@@ -198,7 +198,8 @@
+ const base::TimeDelta kSlowTaskTimeout = base::Seconds(180);
+ 
+ // If true, Storage Service instances will always be started in-process.
+-bool g_force_in_process_storage_service = false;
++// navegador-win7: always in-process, as on Android; saves one process.
++bool g_force_in_process_storage_service = true;
+ 
+ mojo::Remote<storage::mojom::StorageService>& GetStorageServiceRemoteStorage() {
+   // NOTE: This use of sequence-local storage is only to ensure that the Remote

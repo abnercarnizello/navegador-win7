@@ -1,0 +1,7 @@
+# Os nossos patches, um por linha, na ordem. Entram depois dos do Windows 7 (win7.json).
+# Formato: arquivo.patch [pasta do repositório, se não for a raiz do src].
+# Depois da etapa 0, correções entram só no FIM desta lista: assim a compilação continua de onde parou.
+01-storage-no-processo-principal.patch
+02-sem-crashpad.patch
+03-v8-reserva-menor.patch
+04-fonte-local.patch

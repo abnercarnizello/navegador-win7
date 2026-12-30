@@ -43,6 +43,8 @@ O motor antigo ainda é um pouco mais leve, mas não recebe correções de segur
 
 Por isso a barra prefere o motor de 64 bits, em `motor64`, e junta processos. As páginas continuam isoladas, no sandbox. `ferramentas/forca_realocacao.py` cria a situação ruim para medir, e `MEDIR-MEMORIA.bat`, no pacote, compara o motor instalado e o Edge no próprio PC.
 
+Um motor próprio, com só o que estas páginas usam, está em preparo: [chromium/PLANO.md](chromium/PLANO.md).
+
 ## Desenvolver
 
 Precisa do Rust nightly (o alvo do Windows 7 compila a própria `std`) e do MinGW de 32 bits com binutils 2.45 ou mais novo (o 2.41, do Ubuntu 24.04, gera um exe que cai ao abrir; `ferramentas/confere_win7.py` acusa).

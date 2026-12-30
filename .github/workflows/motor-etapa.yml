@@ -1,0 +1,102 @@
+# Uma etapa da compilação do motor. Chamado pelo motor.yml.
+name: motor-etapa
+on:
+  workflow_call:
+    inputs:
+      etapa: { type: number, required: true }
+      anterior: { type: number, required: true }
+      run_fonte: { type: string, default: "" }
+      run_saida: { type: string, default: "" }
+      processos: { type: string, default: "4" }
+    outputs:
+      estado:
+        description: "pronto, continua ou falhou"
+        value: ${{ jobs.compila.outputs.estado }}
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compila:
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      estado: ${{ steps.compilar.outputs.estado }}
+    env:
+      PYTHONUTF8: "1"
+      PROCESSOS: ${{ inputs.processos }}
+    steps:
+      - name: Relógio da etapa
+        shell: pwsh
+        run: |
+          "MOTOR_COMECO=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          Get-Volume | Where-Object DriveLetter | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
+          "imagem $env:ImageOS $env:ImageVersion, $([Environment]::ProcessorCount) processadores"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Baixa a fonte desta execução
+        if: ${{ inputs.run_fonte == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: fonte, path: 'C:\m' }
+      - name: Baixa a fonte de outra execução
+        if: ${{ inputs.run_fonte != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fonte
+          path: C:\m
+          run-id: ${{ inputs.run_fonte }}
+          github-token: ${{ github.token }}
+      - name: Baixa o progresso desta execução
+        if: ${{ inputs.run_saida == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: 'saida-${{ inputs.anterior }}', path: 'C:\m' }
+      - name: Baixa o progresso de outra execução
+        if: ${{ inputs.run_saida != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: saida-${{ inputs.anterior }}
+          path: C:\m
+          run-id: ${{ inputs.run_saida }}
+          github-token: ${{ github.token }}
+      - name: Extrai
+        id: restaurar
+        run: python chromium/motor.py restaurar
+      - name: Compila
+        id: compilar
+        shell: pwsh
+        run: python chromium/motor.py compilar --alvos chrome -j $env:PROCESSOS
+      # Também quando há erro de compilação: conserta-se o patch e retoma-se daqui.
+      - name: Guarda o progresso
+        id: guardar
+        if: ${{ !cancelled() && steps.compilar.outcome == 'success' && steps.compilar.outputs.estado != 'pronto' }}
+        run: python chromium/motor.py guardar saida
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.guardar.outcome == 'success' }}
+        with:
+          name: saida-${{ inputs.etapa }}
+          path: C:\m\saida.zip
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+          if-no-files-found: error
+      - name: Empacota o motor
+        if: ${{ steps.compilar.outputs.estado == 'pronto' }}
+        run: python chromium/motor.py empacotar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.compilar.outputs.estado == 'pronto' }}
+        with:
+          name: motor-win64
+          path: |
+            C:\m\motor-win64.zip
+            C:\m\motor-win64.zip.sha256
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+      - name: Erro de compilação
+        if: ${{ steps.compilar.outputs.estado == 'falhou' }}
+        shell: pwsh
+        run: |
+          "::error::a compilação parou; veja os passos que falharam no resumo. O progresso foi guardado."
+          exit 1

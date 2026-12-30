@@ -1,0 +1,37 @@
+--- a/chrome/app/chrome_crash_reporter_client_win.cc
++++ b/chrome/app/chrome_crash_reporter_client_win.cc
+@@ -47,18 +47,9 @@
+   // in the fallback crash handler for the Crashpad handler process.
+   if (process_type != install_static::kCrashpadHandler &&
+       process_type != install_static::kFallbackHandler) {
++    // navegador-win7: keep the client (product name and version), but never
++    // start the crashpad handler processes nor connect to one.
+     crash_reporter::SetCrashReporterClient(instance);
+-
+-    std::wstring user_data_dir;
+-    if (process_type.empty()) {
+-      install_static::GetUserDataDirectory(&user_data_dir, nullptr);
+-    }
+-
+-    // TODO(wfh): Add a DCHECK for success. See https://crbug.com/40226723.
+-    std::ignore = crash_reporter::InitializeCrashpadWithEmbeddedHandler(
+-        /*initial_client=*/process_type.empty(),
+-        install_static::WideToUTF8(process_type),
+-        install_static::WideToUTF8(user_data_dir), base::FilePath());
+   }
+ }
+ 
+--- a/components/crash/core/app/crash_export_thunks.cc
++++ b/components/crash/core/app/crash_export_thunks.cc
+@@ -41,8 +41,9 @@
+ }
+ 
+ int CrashForException_ExportThunk(EXCEPTION_POINTERS* info) {
+-  crash_reporter::GetCrashpadClient().DumpAndCrash(info);
+-  return EXCEPTION_CONTINUE_SEARCH;
++  // navegador-win7: there is no crashpad handler, and DumpAndCrash() would wait
++  // for one forever. Same behavior as crash_export_stubs.cc.
++  return UnhandledExceptionFilter(info);
+ }
+ 
+ // This function is used in chrome_metrics_services_manager_client.cc to trigger
