@@ -90,6 +90,9 @@ try {
     Conferir 'a barra reserva o topo' ($rb.T -eq 0 -and $area.T -eq $rb.B) "barra $($rb.T)-$($rb.B), área útil a partir de $($area.T)"
     $rj = [W+R]::new(); $null = [W]::GetWindowRect([W]::GetForegroundWindow(), [ref]$rj)
     Conferir 'a janela do motor fica abaixo da barra' ($rj.T -ge $rb.B - 12) "topo em $($rj.T)"
+    # Um pixel do traço de destaque sob o primeiro botão: a barra sabe qual janela está ativa.
+    $px = [Drawing.Bitmap]::new(1, 1); [Drawing.Graphics]::FromImage($px).CopyFromScreen($rb.L + 12, $rb.B - 2, 0, 0, $px.Size)
+    Conferir 'a barra marca o destino ativo' ($px.GetPixel(0, 0).R -lt 80) "$($px.GetPixel(0, 0))"
 
     # Segundo botão: o primeiro destino ocupa o começo da barra; varre até a janela do laudo aparecer.
     $abriu = $false
@@ -102,7 +105,9 @@ try {
     Start-Sleep 2; Foto '2-laudo'
 
     Em-STA { [Windows.Forms.Clipboard]::Clear() }
-    [Windows.Forms.SendKeys]::SendWait('^{ENTER}')
+    # Clique de verdade nos botões da página: o Firefox não aceita atalho de teclado como gesto para copiar.
+    $botaoY = $area.T + 50
+    [W]::Clique(90, $botaoY)
     $null = Esperar { [W]::Janelas() -match 'Copiado' } 8
     Start-Sleep 2
     $a = Em-STA $lerArea
@@ -114,7 +119,7 @@ try {
     Conferir 'texto simples preservado' ($a.Texto -match 'CONCLUSÃO')
     Foto '3-copiado'
 
-    [Windows.Forms.SendKeys]::SendWait('^+{ENTER}')
+    [W]::Clique(300, $botaoY)
     $null = Esperar { (Em-STA $lerArea).TextoRtf -match 'MICROMED' } 12
     $b = Em-STA $lerArea
     Conferir 'botão Micromed: laudo na área, formatado' ($b.TextoRtf -match 'TÍTULO MICROMED' -and $b.Alinhamento -eq 'Center' -and $b.Negrito) ($b.TextoRtf -replace '\s+', ' ')

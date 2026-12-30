@@ -39,6 +39,9 @@ struct Navegador {
     /// Um pedido por vez ao motor: dois processos subindo no mesmo perfil brigam.
     fila: Vec<usize>,
     abrindo: Option<(usize, Instant)>,
+    /// Janela que apareceu e logo sumiu: o motor pode trocá-la por outra ao iniciar.
+    trocando: Option<(usize, Instant)>,
+    ligada: Instant,
     /// Janelas que já existiam antes do pedido em curso.
     vistas: HashSet<usize>,
     /// Última janela nossa que esteve ativa.
@@ -110,7 +113,7 @@ fn montar() -> Result<Navegador, String> {
     let itens = destinos.into_iter().map(|destino| Janela { destino, h: null_mut() }).collect();
     let mut n = Navegador {
         cfg, motor, perfil, downloads, itens,
-        fila: Vec::new(), abrindo: None, vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
+        fila: Vec::new(), abrindo: None, trocando: None, ligada: Instant::now(), vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
         tiques: 0, aviso: None, ram: janelas::memoria_fisica().0,
         area_vista: area::numero(), area_pendente: 0, area_nossa: None,
         laudos_feitos: HashSet::new(), laudo_tentativas: 0, saindo: None, fim: false,
@@ -186,14 +189,18 @@ impl Navegador {
 
     /// Liga a janela que acabou de surgir ao destino pedido.
     fn esperar_janela(&mut self) {
-        let Some((i, desde)) = self.abrindo else { return };
+        let trocando = self.trocando.take_if(|_| self.abrindo.is_none()).filter(|(_, t)| t.elapsed() < Duration::from_secs(5));
+        let Some((i, desde)) = self.abrindo.or(trocando) else { return };
         let pids = janelas::processos_em(self.motor.pasta());
         if let Some(h) = janelas::janelas_de(&pids).into_iter().rfind(|h| !self.vistas.contains(&(*h as usize))) {
             self.itens[i].h = h;
             self.abrindo = None;
+            self.ligada = Instant::now();
             janelas::maximizar(h);
             janelas::trazer(h);
             self.ultima = h;
+        } else if self.abrindo.is_none() {
+            self.trocando = trocando;
         } else if pids.is_empty() && desde.elapsed() > Duration::from_secs(10) {
             self.abrindo = None;
             self.avisar("O motor fechou sozinho: clique de novo", Nivel::Alerta, 30);
@@ -355,8 +362,11 @@ impl App for Navegador {
     fn tique(&mut self) {
         self.tiques = self.tiques.wrapping_add(1);
         let ativa = janelas::ativa();
-        for j in &mut self.itens {
+        for (i, j) in self.itens.iter_mut().enumerate() {
             if !j.h.is_null() && !janelas::viva(j.h) {
+                if j.h == self.ultima && self.ligada.elapsed() < Duration::from_secs(20) {
+                    self.trocando = Some((i, Instant::now()));
+                }
                 j.h = null_mut();
             } else if !j.h.is_null() && j.h == ativa {
                 self.ultima = ativa;
