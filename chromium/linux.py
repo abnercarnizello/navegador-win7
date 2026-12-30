@@ -157,6 +157,13 @@ def kit():
 
 
 def gn():
+    # O xwin não traz os PDBs da biblioteca C; sem isto o ligador trata a falta deles como erro.
+    arq = m.SRC / "build/config/win/BUILD.gn"
+    texto = arq.read_text(encoding="utf-8")
+    if "/ignore:4099" not in texto:
+        if texto.count('"/ignore:4199",') != 1:
+            m.erro("build/config/win/BUILD.gn mudou: não achei onde calar o aviso 4099")
+        arq.write_text(texto.replace('"/ignore:4199",', '"/ignore:4099",\n    "/ignore:4199",'), encoding="utf-8")
     m.SAIDA.mkdir(parents=True, exist_ok=True)
     (m.SAIDA / "args.gn").write_text(m.le_args(), encoding="utf-8")
     m.roda(m.SRC / "buildtools/linux64/gn", "gen", m.SAIDA, "--fail-on-unused-args", cwd=m.SRC)
