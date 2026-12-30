@@ -6,3 +6,4 @@
 03-v8-reserva-menor.patch
 04-fonte-local.patch
 05-base-no-linux-e-resolver.patch
+06-v8-anfitriao-linux.patch v8
