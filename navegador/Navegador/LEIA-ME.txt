@@ -1,0 +1,43 @@
+﻿NAVEGADOR PARA WINDOWS 7
+
+INSTALAR
+1. Extraia este zip direto em C:\ para ficar C:\Navegador (não use Arquivos de Programas).
+   Se já havia uma versão, aceite substituir: motor, laudos e perfil continuam.
+2. Baixe o motor, o Supermium de 64 bits, em:
+   https://github.com/win32ss/supermium/releases
+   O arquivo é o supermium_150_64_nonsetup.zip, ou o "64_nonsetup.zip" da versão mais nova.
+3. Extraia esse zip dentro de C:\Navegador\motor64.
+   Só se o Windows for de 32 bits: baixe o "32_nonsetup.zip" e extraia em C:\Navegador\motor.
+4. Copie seus geradores de laudo (.html) para C:\Navegador\laudos. Cada um vira um botão.
+5. Abra Navegador.exe. Para um atalho: botão direito nele, Enviar para, Área de trabalho.
+
+SE NÃO ABRIR
+1. Abra SE-NAO-ABRIR.bat. Em cerca de 1 minuto ele testa o programa e mostra o motivo na tela.
+2. Tire uma foto dessa tela. O mesmo texto fica em resultado.txt.
+Para trabalhar enquanto isso, ABRIR-SEM-BARRA.bat abre o sistema e os geradores sem a barra.
+Navegador2.exe é o mesmo programa montado de outro jeito: se só ele abrir, use ele.
+
+MEMÓRIA
+- O motor de 32 bits pode passar de 1 GB num Windows de 64 bits, porque cada processo guarda uma cópia dele.
+  Com motor64 no lugar, o programa usa esse sozinho, e a pasta motor pode ser apagada.
+- MEDIR-MEMORIA.bat compara neste PC o motor instalado e o Edge. Leva uns 3 minutos.
+
+USAR
+- A barra fica no topo da tela, com um botão por destino. O primeiro abre sozinho.
+- Copiar laudo no gerador já sai com negrito e título centralizado, para Word e para editores que só
+  aceitam texto rico. Não precisa de programa auxiliar.
+- Recarregar equivale a F5. Sair fecha tudo e limpa o cache.
+- "RAM livre" em laranja quer dizer pouca memória: feche o que não estiver usando.
+- Ctrl+Alt+B leva o teclado para a barra.
+
+MUDAR
+- O navegador.ini tem os destinos e as opções. Edite no Bloco de Notas e abra o programa de novo.
+
+ATUALIZAR O MOTOR (importante: é ele que recebe as correções de segurança)
+1. Clique em Sair.
+2. Apague o conteúdo de C:\Navegador\motor64.
+3. Extraia ali o "64_nonsetup.zip" novo da página do passo 2.
+O login e os rascunhos ficam em C:\Navegador\perfil e não se perdem.
+
+TIRAR DO PC
+Clique em Sair e apague C:\Navegador. Nada é gravado fora dela, a não ser o que você baixar.

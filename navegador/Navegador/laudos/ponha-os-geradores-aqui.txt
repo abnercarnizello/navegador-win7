@@ -1,0 +1,1 @@
+Ponha aqui os geradores de laudo (.html). Cada um vira um botão.
