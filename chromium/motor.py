@@ -308,6 +308,8 @@ def preparar(_):
     bat(py, DEPOT / "download_from_google_storage.py", "--no_resume", "--bucket", "chromium-browser-clang/rc",
         "-s", SRC / "build/toolchain/win/rc/win/rc.exe.sha1", cwd=BASE, tentativas=3)
 
+    bat(py, "scripts/deps/sync_rollup_libs.py", cwd=SRC / "third_party/devtools-frontend/src")
+
     # Depois do sync: os do Windows 7 mexem também no Rust, no Skia e em outras pastas que só chegam com ele.
     aplica_win7(do_win7)
     aplica_lista(serie)

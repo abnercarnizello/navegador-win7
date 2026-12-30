@@ -72,6 +72,8 @@ def fonte():
                "-s", m.SRC / sha, cwd=m.BASE, tentativas=3)
         os.chmod(m.SRC / sha.removesuffix(".sha1"), 0o755)
 
+    m.roda(sys.executable, "scripts/deps/sync_rollup_libs.py", cwd=m.SRC / "third_party/devtools-frontend/src")
+
     serie = m.le_serie()
     m.aplica_win7(do_win7)
     m.aplica_lista(serie)
@@ -126,7 +128,8 @@ def kit():
         if falta:
             m.erro(f"o SDK extraído não tem {falta}")
     (k / "bin").mkdir(exist_ok=True)
-    (k / "bin/SetEnv.x64.json").write_text(json.dumps({"env": env}), encoding="utf-8")
+    for cpu in ("x64", "x86"):   # o gn lê os dois; nada de 32 bits é compilado
+        (k / f"bin/SetEnv.{cpu}.json").write_text(json.dumps({"env": env}), encoding="utf-8")
     # O gn só procura a pasta do cl.exe (quem compila é o clang) e copia a d3dcompiler_47.dll: aqui vai vazia, e
     # empacotar() a deixa fora. Ela vem do Supermium que já está no PC.
     for vazio in (raiz.joinpath(*vcd, "bin", "Hostx64", "x64", "cl.exe"), k / "Redist/D3D/x64/d3dcompiler_47.dll"):
