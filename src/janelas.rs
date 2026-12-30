@@ -6,7 +6,6 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
-use windows_sys::Win32::System::ProcessStatus::*;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -139,21 +138,6 @@ pub fn viva(h: HWND) -> bool {
 
 pub fn ativa() -> HWND {
     unsafe { GetForegroundWindow() }
-}
-
-/// Soma da memória privada, em bytes.
-pub fn memoria_privada(pids: &[u32]) -> u64 {
-    pids.iter()
-        .filter_map(|&pid| {
-            let h = Alca::processo(pid)?;
-            unsafe {
-                let mut m: PROCESS_MEMORY_COUNTERS_EX = zeroed();
-                m.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-                let ok = K32GetProcessMemoryInfo(h.0, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, m.cb);
-                (ok != 0).then_some(m.PrivateUsage as u64)
-            }
-        })
-        .sum()
 }
 
 /// (livre, total) em bytes.

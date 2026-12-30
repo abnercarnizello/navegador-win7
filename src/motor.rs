@@ -1,6 +1,7 @@
 //! O motor web: acha, prepara o perfil e abre janelas. Roda como processo separado.
 
 use crate::config::Config;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{fs, io};
@@ -26,7 +27,7 @@ const NOMES: [(&str, Tipo); 4] = [
 const FLAGS: &str = include_str!("../motores/supermium.txt");
 const PREFS: &str = include_str!("../motores/firefox.js");
 /// Esconde abas e barra de endereço: cada janela mostra só o site.
-const CHROME_CSS: &str = "#navigator-toolbox { visibility: collapse !important; }\n";
+const CHROME_CSS: &str = "#TabsToolbar, #nav-bar, #PersonalToolbar { visibility: collapse !important; }\n";
 
 /// Procura o motor na pasta e até dois níveis abaixo (os pacotes vêm com pastas próprias).
 pub fn achar(pasta: &Path) -> Option<Motor> {
@@ -66,19 +67,18 @@ impl Motor {
                 fs::write(perfil.join("user.js"), prefs_firefox(downloads, c))
             }
             Tipo::Chromium => {
-                // Só na criação do perfil: depois o arquivo é do motor.
                 let arquivo = perfil.join("Default/Preferences");
-                if !arquivo.exists() {
-                    fs::create_dir_all(perfil.join("Default"))?;
-                    fs::write(arquivo, prefs_chromium(downloads, c))?;
-                }
-                Ok(())
+                fs::create_dir_all(perfil.join("Default"))?;
+                // O arquivo é do motor: troca só as nossas chaves.
+                let mut prefs = fs::read(&arquivo).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+                juntar(&mut prefs, prefs_chromium(downloads, c));
+                fs::write(arquivo, prefs.to_string())
             }
         }
     }
 
     /// Abre o endereço numa janela própria; se o motor já roda, ele só recebe o pedido.
-    pub fn abrir(&self, perfil: &Path, c: &Config, url: &str) -> io::Result<()> {
+    pub fn abrir(&self, perfil: &Path, url: &str) -> io::Result<()> {
         let mut cmd = Command::new(&self.exe);
         match self.tipo {
             Tipo::Firefox => {
@@ -87,7 +87,7 @@ impl Motor {
             Tipo::Chromium => {
                 let mut u = std::ffi::OsString::from("--user-data-dir=");
                 u.push(perfil);
-                cmd.arg(u).args(flags()).arg(regras(&c.bloquear)).arg(format!("--app={url}"));
+                cmd.arg(u).args(flags()).arg(format!("--app={url}"));
             }
         }
         cmd.current_dir(self.pasta()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -97,7 +97,7 @@ impl Motor {
     /// Pastas de cache dentro do perfil: saem ao fechar.
     pub fn caches(&self) -> &'static [&'static str] {
         match self.tipo {
-            Tipo::Firefox => &["cache2", "startupCache", "sessionstore-backups"],
+            Tipo::Firefox => &["cache2", "startupCache", "sessionstore-backups", "sessionstore.jsonlz4"],
             Tipo::Chromium => &["Default/Cache", "Default/Code Cache", "Default/Sessions", "GrShaderCache", "ShaderCache"],
         }
     }
@@ -107,42 +107,37 @@ pub fn flags() -> impl Iterator<Item = &'static str> {
     FLAGS.lines().map(str::trim).filter(|l| l.starts_with("--"))
 }
 
-fn regras(bloquear: &[String]) -> String {
-    let r: Vec<String> = bloquear.iter().map(|d| format!("MAP {d} ~NOTFOUND")).collect();
-    format!("--host-rules={}", r.join(","))
-}
-
-/// Texto entre aspas, válido em JSON e em user.js.
-fn aspas(s: &str) -> String {
-    let mut o = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' | '\\' => o.extend(['\\', c]),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
+/// Sobrepõe `novo` em `base`, objeto por objeto.
+fn juntar(base: &mut Value, novo: Value) {
+    match (base, novo) {
+        (Value::Object(b), Value::Object(n)) => {
+            for (k, v) in n {
+                juntar(b.entry(k).or_insert(Value::Null), v);
+            }
         }
+        (b, n) => *b = n,
     }
-    o.push('"');
-    o
 }
 
-fn prefs_chromium(downloads: &Path, c: &Config) -> String {
-    format!(
-        "{{\"credentials_enable_service\":{s},\"credentials_enable_autosignin\":false,\
-         \"profile\":{{\"password_manager_enabled\":{s}}},\"autofill\":{{\"credit_card_enabled\":false}},\
-         \"download\":{{\"default_directory\":{d},\"prompt_for_download\":false,\"directory_upgrade\":true}},\
-         \"translate\":{{\"enabled\":false}},\"browser\":{{\"check_default_browser\":false}}}}",
-        s = c.guardar_senhas,
-        d = aspas(&downloads.to_string_lossy()),
-    )
+fn prefs_chromium(downloads: &Path, c: &Config) -> Value {
+    json!({
+        "credentials_enable_service": c.guardar_senhas,
+        "credentials_enable_autosignin": false,
+        "profile": { "password_manager_enabled": c.guardar_senhas },
+        // Nome de paciente digitado num campo não deve virar sugestão.
+        "autofill": { "enabled": false, "profile_enabled": false, "credit_card_enabled": false },
+        "download": { "default_directory": downloads.to_string_lossy(), "prompt_for_download": false, "directory_upgrade": true },
+        "translate": { "enabled": false },
+        "browser": { "check_default_browser": false },
+    })
 }
 
 fn prefs_firefox(downloads: &Path, c: &Config) -> String {
+    let pasta = json!(downloads.to_string_lossy());
     format!(
         "{PREFS}\nuser_pref(\"signon.rememberSignons\", {});\nuser_pref(\"browser.download.folderList\", 2);\n\
-         user_pref(\"browser.download.dir\", {});\n",
+         user_pref(\"browser.download.dir\", {pasta});\n",
         c.guardar_senhas,
-        aspas(&downloads.to_string_lossy()),
     )
 }
 
@@ -158,9 +153,14 @@ mod testes {
 
     #[test]
     fn textos() {
-        assert_eq!(regras(&["*.a.com".into(), "b.com".into()]), "--host-rules=MAP *.a.com ~NOTFOUND,MAP b.com ~NOTFOUND");
         let c = crate::config::ler("");
-        assert!(prefs_chromium(Path::new(r"C:\Users\Zé\Downloads"), &c).contains(r#""default_directory":"C:\\Users\\Zé\\Downloads""#));
+        let pasta = Path::new(r"C:\Users\Zé\Downloads");
+        assert!(prefs_firefox(pasta, &c).contains(r#"user_pref("browser.download.dir", "C:\\Users\\Zé\\Downloads");"#));
+        // Trocar o ini vale no perfil que já existe, sem perder o que é do motor.
+        let mut p = json!({ "credentials_enable_service": true, "profile": { "password_manager_enabled": true, "name": "x" } });
+        juntar(&mut p, prefs_chromium(pasta, &c));
+        assert_eq!(p["credentials_enable_service"], false);
+        assert_eq!(p["profile"], json!({ "password_manager_enabled": false, "name": "x" }));
     }
 
     #[test]

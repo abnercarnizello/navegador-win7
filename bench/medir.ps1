@@ -60,72 +60,7 @@ public static class Janelas {
 }
 '@
 
-# ---------- Motores ----------
-
-function Get-FonteFirefox {
-    $raiz = 'https://archive.mozilla.org/pub/firefox/releases/'
-    $pagina = (Invoke-WebRequest $raiz).Content
-    $versao = [regex]::Matches($pagina, '/(115\.\d+(?:\.\d+)?)esr/') |
-        ForEach-Object { [version]$_.Groups[1].Value } | Sort-Object -Unique | Select-Object -Last 1
-    if (-not $versao) { throw 'nenhuma versão 115 ESR na listagem da Mozilla' }
-    $arquivo = "win32/pt-BR/Firefox Setup ${versao}esr.exe"
-    $resumo = Invoke-WebRequest "$raiz${versao}esr/SHA256SUMS"
-    $somas = $resumo.Content -is [byte[]] ? [Text.Encoding]::UTF8.GetString($resumo.Content) : $resumo.Content
-    $linha = $somas -split "`r?`n" | Where-Object { $_.EndsWith("  $arquivo") } | Select-Object -First 1
-    if (-not $linha) { throw "SHA256SUMS não traz $arquivo" }
-    @{ Nome = 'firefox'; Versao = "${versao}esr"; Sha256 = ($linha -split '\s+')[0]
-       Url = "$raiz${versao}esr/" + $arquivo.Replace(' ', '%20'); Destino = Join-Path $base 'firefox.exe' }
-}
-
-function Get-FonteGitHub([string]$nome, [string]$repo, [string]$padrao, [string]$arquivo) {
-    $cabecalho = @{ Accept = 'application/vnd.github+json' }
-    if ($env:GITHUB_TOKEN) { $cabecalho.Authorization = "Bearer $env:GITHUB_TOKEN" }
-    $versoes = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=15" -Headers $cabecalho
-    foreach ($v in $versoes | Where-Object { -not $_.draft -and -not $_.prerelease }) {
-        $pacote = $v.assets | Where-Object name -Match $padrao | Select-Object -First 1
-        if (-not $pacote) { Write-Host "$nome $($v.tag_name) sem pacote de 32 bits: $($v.assets.name -join ', ')"; continue }
-        if ($pacote.digest -notmatch '^sha256:([0-9a-f]{64})$') { throw "$($pacote.name) sem SHA-256 publicado" }
-        Write-Host "$nome $($v.tag_name) de $($v.published_at): $($pacote.name), $([math]::Round($pacote.size / 1MB)) MB"
-        return @{ Nome = $nome; Versao = $v.tag_name; Sha256 = $Matches[1]
-                  Url = $pacote.browser_download_url; Destino = Join-Path $base $arquivo }
-    }
-    throw "nenhuma versão de $nome com pacote de 32 bits"
-}
-function Get-FonteSupermium { Get-FonteGitHub supermium win32ss/supermium '_(32|x86)_nonsetup\.zip$' supermium.zip }
-function Get-FonteR3dfox { Get-FonteGitHub r3dfox Eclipse-Community/r3dfox '^r3dfox_esr-.*win32\.portable\.7z$' r3dfox.7z }
-
-function Test-I386([string]$exe) {
-    $b = [IO.File]::ReadAllBytes($exe)
-    [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4) -eq 0x14C
-}
-
-function Get-Motores {
-    $fontes = @(foreach ($m in $Motor) {
-        switch ($m) { firefox { Get-FonteFirefox } r3dfox { Get-FonteR3dfox } supermium { Get-FonteSupermium } }
-    })
-    $fontes | ForEach-Object -Parallel {
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest $_.Url -OutFile $_.Destino -MaximumRetryCount 3 -RetryIntervalSec 5
-    }
-    foreach ($f in $fontes) {
-        if (-not (Test-Path $f.Destino)) { throw "não baixou: $($f.Url)" }
-        $soma = (Get-FileHash $f.Destino -Algorithm SHA256).Hash
-        if ($soma -ne $f.Sha256) { throw "SHA-256 de $($f.Nome) não confere: $soma, publicado $($f.Sha256)" }
-        $pasta = Join-Path $base $f.Nome
-        # O instalador do Firefox é um 7z autoextraível: sai só a pasta core, sem instalar.
-        $partes = $f.Nome -eq 'firefox' ? @('core') : @()
-        & 7z x $f.Destino "-o$pasta" -y @partes | Out-Null
-        if ($LASTEXITCODE) { throw "7z falhou em $($f.Nome)" }
-        $programa = @{ firefox = 'firefox.exe'; r3dfox = 'r3dfox.exe'; supermium = 'chrome.exe' }[$f.Nome]
-        $exe = Get-ChildItem $pasta -Recurse -File -Filter $programa | Select-Object -First 1
-        if (-not $exe) { throw "$programa não está no pacote de $($f.Nome)" }
-        if (-not (Test-I386 $exe.FullName)) { throw "$($f.Nome) não é de 32 bits" }
-        Write-Host "$($f.Nome) $($f.Versao), SHA-256 conferido: $($f.Sha256)"
-        # Barra no fim: a pasta "firefox" não pode casar com "firefox-outra".
-        @{ Nome = $f.Nome; Versao = $f.Versao; Sha256 = $f.Sha256; Exe = $exe.FullName
-           Pasta = $exe.DirectoryName + [IO.Path]::DirectorySeparatorChar }
-    }
-}
+. (Join-Path $PSScriptRoot '../ferramentas/motores.ps1')
 
 # ---------- Processos ----------
 
@@ -224,6 +159,10 @@ function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
         if ($quantas -ne 2) { throw "esperava 2 janelas no fim, havia $quantas" }
         [ordered]@{ janela_s = [math]::Round($janela, 2); paginas_prontas_s = [math]::Round($pronto, 2)
                     amostras = @($amostras) }
+    } catch {
+        Write-Host "  janelas: $([Janelas]::Titulos($pasta) -join ' | ')"
+        Get-ProcessosDe $pasta | ForEach-Object { Write-Host "  $($_.ProcessId) $(Get-Tipo $_.CommandLine)" }
+        throw
     } finally {
         Stop-Motor $pasta
         Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
@@ -240,7 +179,7 @@ function Get-Mediana([double[]]$v) {
 # ---------- Execução ----------
 
 $motores = @{}
-foreach ($m in Get-Motores) { $motores[$m.Nome] = $m }
+foreach ($m in Get-Motores $Motor $base) { $motores[$m.Nome] = $m }
 
 # Só para não aparecer aba ou pergunta de primeira execução, igual nas duas configurações do motor.
 $prefsNeutras = @(
@@ -249,8 +188,8 @@ $prefsNeutras = @(
     'user_pref("browser.startup.homepage_override.mstone", "ignore");'
     'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);')
 $flagsNeutras = @('--no-first-run', '--no-default-browser-check')
-$prefsEnxutas = Get-Content (Join-Path $PSScriptRoot 'firefox-enxuto.js')
-$flagsEnxutas = @(Get-Content (Join-Path $PSScriptRoot 'supermium-enxuto.txt') | Where-Object { $_ -match '^--' })
+$prefsEnxutas = Get-Content (Join-Path $PSScriptRoot '../motores/firefox.js')
+$flagsEnxutas = @(Get-Content (Join-Path $PSScriptRoot '../motores/supermium.txt') | Where-Object { $_ -match '^--' })
 
 $configs = @(
     @{ Nome = 'Firefox ESR 115 padrão'; Motor = 'firefox'; Prefs = $prefsNeutras }
@@ -262,8 +201,7 @@ $configs = @(
     @{ Nome = 'Supermium 32 enxuto, --disable-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--disable-gpu' }
 ) | Where-Object { $_.Motor -in $Motor }
 
-$laudo = Join-Path $PSScriptRoot '../laudos/exemplo.html'
-if (-not (Test-Path $laudo)) { $laudo = Join-Path $PSScriptRoot 'laudo.html' }
+$laudo = Join-Path $PSScriptRoot '../testes/Gerador_teste.html'
 $laudo = (Resolve-Path $laudo).Path
 $tituloLaudo = (Get-Content $laudo -Raw) -match '<title>\s*([^<]+?)\s*</title>' ? $Matches[1] : ''
 # A agenda vem de http e o laudo de arquivo, como no uso real: os motores separam os dois em processos.

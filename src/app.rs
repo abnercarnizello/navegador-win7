@@ -9,12 +9,17 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+
+// windows-sys pega CoTaskMemFree da combase.dll, que o Windows 7 não tem.
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoTaskMemFree(p: *const std::ffi::c_void);
+}
 
 const TITULO: &str = "Navegador";
 /// Abaixo disso o PC começa a trocar memória com o disco.
@@ -23,8 +28,6 @@ const RAM_BAIXA: u64 = 200 << 20;
 struct Janela {
     destino: Destino,
     h: HWND,
-    /// Pedida e ainda não apareceu.
-    pedida: Option<Instant>,
 }
 
 struct Navegador {
@@ -33,16 +36,25 @@ struct Navegador {
     perfil: PathBuf,
     downloads: PathBuf,
     itens: Vec<Janela>,
-    /// Janelas já vistas: as que surgem depois são do pedido em curso ou abertas pelo próprio site.
+    /// Um pedido por vez ao motor: dois processos subindo no mesmo perfil brigam.
+    fila: Vec<usize>,
+    abrindo: Option<(usize, Instant)>,
+    /// Janelas que já existiam antes do pedido em curso.
     vistas: HashSet<usize>,
-    pids: Vec<u32>,
+    /// Última janela nossa que esteve ativa.
+    ultima: HWND,
+    inicio: SystemTime,
     tiques: u32,
     aviso: Option<(Aviso, Instant)>,
     ram: u64,
     area_vista: u32,
     area_pendente: u8,
+    /// Número da área logo depois da última cópia vinda daqui.
+    area_nossa: Option<u32>,
+    laudos_feitos: HashSet<(PathBuf, SystemTime)>,
     laudo_tentativas: u8,
     saindo: Option<Instant>,
+    fim: bool,
 }
 
 pub fn iniciar() -> i32 {
@@ -65,7 +77,7 @@ fn montar() -> Result<Navegador, String> {
     let texto = match fs::read(&ini) {
         Ok(b) => String::from_utf8(b).map_err(|_| "O navegador.ini não está em UTF-8. Salve de novo como UTF-8.".to_string())?,
         Err(_) => {
-            let _ = fs::write(&ini, config::PADRAO);
+            let _ = fs::write(&ini, config::PADRAO.replace("\r\n", "\n").replace('\n', "\r\n"));
             config::PADRAO.to_string()
         }
     };
@@ -85,23 +97,23 @@ fn montar() -> Result<Navegador, String> {
 
     let perfil = base.join("perfil");
     let downloads = pasta_downloads().unwrap_or_else(|| base.join("downloads"));
-    let pids = janelas::processos_em(motor.pasta());
-    if pids.is_empty() {
+    if janelas::processos_em(motor.pasta()).is_empty() {
+        if cfg.apagar_tudo_ao_sair {
+            // O Windows pode ter sido desligado sem passar pelo Sair.
+            let _ = fs::remove_dir_all(&perfil);
+        }
         motor.preparar(&perfil, &downloads, &cfg).map_err(|e| {
             format!("Não consegui gravar em {}: {e}.\n\nPonha o programa numa pasta sua, como C:\\Navegador.", perfil.display())
         })?;
     }
-    // Laudo antigo esquecido em Downloads não deve ir para a área de transferência.
-    for a in area::laudos_baixados(&downloads) {
-        let _ = fs::remove_file(a);
-    }
 
-    let vistas = janelas::janelas_de(&pids).into_iter().map(|h| h as usize).collect();
-    let itens = destinos.into_iter().map(|destino| Janela { destino, h: null_mut(), pedida: None }).collect();
+    let itens = destinos.into_iter().map(|destino| Janela { destino, h: null_mut() }).collect();
     let mut n = Navegador {
-        cfg, motor, perfil, downloads, itens, vistas, pids,
-        tiques: 0, aviso: None, ram: janelas::memoria_fisica().0, area_vista: area::numero(), area_pendente: 0,
-        laudo_tentativas: 0, saindo: None,
+        cfg, motor, perfil, downloads, itens,
+        fila: Vec::new(), abrindo: None, vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
+        tiques: 0, aviso: None, ram: janelas::memoria_fisica().0,
+        area_vista: area::numero(), area_pendente: 0, area_nossa: None,
+        laudos_feitos: HashSet::new(), laudo_tentativas: 0, saindo: None, fim: false,
     };
     n.clicar(0);
     Ok(n)
@@ -151,43 +163,69 @@ impl Navegador {
     }
 
     fn atual(&self) -> Option<usize> {
-        let a = janelas::ativa();
-        self.itens.iter().position(|j| !j.h.is_null() && j.h == a)
+        self.itens.iter().position(|j| !j.h.is_null() && j.h == self.ultima)
+    }
+
+    fn janelas_do_motor(&self) -> Vec<HWND> {
+        janelas::janelas_de(&janelas::processos_em(self.motor.pasta()))
+    }
+
+    /// Passa ao motor o próximo pedido da fila.
+    fn proxima(&mut self) {
+        if self.abrindo.is_some() || self.fila.is_empty() {
+            return;
+        }
+        let i = self.fila.remove(0);
+        // O que já está aberto (popup do site, sessão que caiu) não é a janela deste pedido.
+        self.vistas = self.janelas_do_motor().into_iter().map(|h| h as usize).collect();
+        match self.motor.abrir(&self.perfil, &self.itens[i].destino.url) {
+            Ok(()) => self.abrindo = Some((i, Instant::now())),
+            Err(e) => self.avisar(&format!("O motor não abriu: {e}"), Nivel::Alerta, 30),
+        }
     }
 
     /// Liga a janela que acabou de surgir ao destino pedido.
-    fn procurar_janelas(&mut self) {
-        self.pids = janelas::processos_em(self.motor.pasta());
-        for h in janelas::janelas_de(&self.pids).into_iter().rev() {
-            if !self.vistas.insert(h as usize) {
-                continue;
-            }
-            if let Some(j) = self.itens.iter_mut().filter(|j| j.pedida.is_some()).min_by_key(|j| j.pedida) {
-                j.h = h;
-                j.pedida = None;
-                janelas::maximizar(h);
-            }
+    fn esperar_janela(&mut self) {
+        let Some((i, desde)) = self.abrindo else { return };
+        let pids = janelas::processos_em(self.motor.pasta());
+        if let Some(h) = janelas::janelas_de(&pids).into_iter().rfind(|h| !self.vistas.contains(&(*h as usize))) {
+            self.itens[i].h = h;
+            self.abrindo = None;
+            janelas::maximizar(h);
+            janelas::trazer(h);
+            self.ultima = h;
+        } else if pids.is_empty() && desde.elapsed() > Duration::from_secs(10) {
+            self.abrindo = None;
+            self.avisar("O motor fechou sozinho: clique de novo", Nivel::Alerta, 30);
+        } else if desde.elapsed() > Duration::from_secs(120) {
+            self.abrindo = None;
+            self.avisar("O motor não abriu a janela: clique de novo", Nivel::Alerta, 30);
         }
     }
 
+    /// Laudo em RTF baixado agora pelo gerador vai para a área de transferência.
     fn laudos(&mut self) {
-        let Some(a) = area::laudos_baixados(&self.downloads).pop() else {
+        let novos = area::laudos_baixados(&self.downloads, self.inicio);
+        // Com mais de um, vale o mais recente.
+        let Some((a, quando)) = novos.into_iter().filter(|l| !self.laudos_feitos.contains(l)).max_by_key(|l| l.1) else {
             self.laudo_tentativas = 0;
             return;
         };
-        match area::laudo_para_area(barra_hwnd(), &a) {
-            Feito::Pronto => {
-                self.laudo_tentativas = 0;
-                self.area_vista = area::numero();
-                self.avisar("Laudo formatado: cole com Ctrl+V", Nivel::Bom, 12);
-            }
-            _ if self.laudo_tentativas < 20 => self.laudo_tentativas += 1,
-            _ => {
-                let _ = fs::remove_file(&a);
-                self.laudo_tentativas = 0;
-                self.avisar("Não consegui ler o laudo: copie de novo", Nivel::Alerta, 12);
-            }
+        let feito = area::laudo_para_area(barra_hwnd(), &a);
+        if !matches!(feito, Feito::Pronto) && self.laudo_tentativas < 20 {
+            self.laudo_tentativas += 1;
+            return;
         }
+        self.laudo_tentativas = 0;
+        if matches!(feito, Feito::Pronto) {
+            self.area_vista = area::numero();
+            self.area_nossa = Some(self.area_vista);
+            self.avisar("Laudo formatado: cole com Ctrl+V", Nivel::Bom, 12);
+        } else {
+            self.avisar("Não consegui ler o laudo: copie de novo", Nivel::Alerta, 12);
+        }
+        // Lembrado mesmo se o arquivo não pôde ser apagado: não volta por cima do que você copiar depois.
+        self.laudos_feitos.insert((a, quando));
     }
 
     fn conferir_area(&mut self, barra: HWND) {
@@ -197,8 +235,9 @@ impl Navegador {
         }
         // Só o que o próprio navegador copiou: a área dos outros programas não é da nossa conta.
         let dono = area::dono();
-        if dono == 0 || !(self.pids.contains(&dono) || janelas::processos_em(self.motor.pasta()).contains(&dono)) {
+        if dono == 0 || !janelas::processos_em(self.motor.pasta()).contains(&dono) {
             self.area_vista = n;
+            self.area_pendente = 0;
             return;
         }
         match area::acrescentar_rtf(barra) {
@@ -206,6 +245,7 @@ impl Navegador {
             f => {
                 self.area_pendente = 0;
                 self.area_vista = area::numero();
+                self.area_nossa = Some(self.area_vista);
                 if matches!(f, Feito::Pronto) {
                     self.avisar("Copiado com formatação: cole com Ctrl+V", Nivel::Bom, 8);
                 }
@@ -216,13 +256,35 @@ impl Navegador {
     fn limpar(&self) {
         if self.cfg.apagar_tudo_ao_sair {
             let _ = fs::remove_dir_all(&self.perfil);
+            if self.area_nossa == Some(area::numero()) {
+                area::esvaziar(barra_hwnd());
+            }
         } else {
             for c in self.motor.caches() {
-                let _ = fs::remove_dir_all(self.perfil.join(c));
+                let p = self.perfil.join(c);
+                let _ = if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) };
             }
         }
-        for a in area::laudos_baixados(&self.downloads) {
-            let _ = fs::remove_file(a);
+    }
+
+    fn continuar_saida(&mut self, desde: Instant) {
+        let pids = janelas::processos_em(self.motor.pasta());
+        let abertas = janelas::janelas_de(&pids);
+        if abertas.is_empty() {
+            // Sem janelas o motor fecha sozinho; a limpeza espera ele soltar o perfil.
+            if pids.is_empty() || desde.elapsed() > Duration::from_secs(40) {
+                self.limpar();
+                self.fim = true;
+                unsafe { PostMessageW(barra_hwnd(), WM_CLOSE, 0, 0) };
+            }
+            return;
+        }
+        if self.abrindo.take().is_some() {
+            // Janela pedida antes do Sair e que só apareceu agora.
+            abertas.into_iter().for_each(janelas::fechar);
+        } else if desde.elapsed() > Duration::from_secs(15) {
+            self.saindo = None;
+            self.avisar("Uma janela ficou aberta: responda a ela e clique em Sair", Nivel::Alerta, 15);
         }
     }
 }
@@ -233,34 +295,34 @@ impl App for Navegador {
         self.itens
             .iter()
             .enumerate()
-            .map(|(i, j)| Botao {
-                rotulo: if j.pedida.is_some() { format!("{}…", j.destino.nome) } else { j.destino.nome.clone() },
-                estado: match () {
-                    _ if atual == Some(i) => Estado::Ativo,
-                    _ if !j.h.is_null() => Estado::Aberto,
-                    _ => Estado::Fechado,
-                },
+            .map(|(i, j)| {
+                let pedida = self.fila.contains(&i) || self.abrindo.is_some_and(|(a, _)| a == i);
+                Botao {
+                    rotulo: if pedida { format!("{}…", j.destino.nome) } else { j.destino.nome.clone() },
+                    estado: match () {
+                        _ if atual == Some(i) => Estado::Ativo,
+                        _ if !j.h.is_null() => Estado::Aberto,
+                        _ => Estado::Fechado,
+                    },
+                }
             })
             .collect()
     }
 
     fn clicar(&mut self, i: usize) {
-        if self.saindo.is_some() {
+        if self.saindo.is_some() || i >= self.itens.len() {
             return;
         }
-        let Some(j) = self.itens.get_mut(i) else { return };
-        if !j.h.is_null() && janelas::viva(j.h) {
-            janelas::trazer(j.h);
+        let h = self.itens[i].h;
+        if !h.is_null() && janelas::viva(h) {
+            janelas::trazer(h);
+            self.ultima = h;
             return;
         }
-        j.h = null_mut();
-        if j.pedida.is_some() {
-            return;
-        }
-        let url = j.destino.url.clone();
-        match self.motor.abrir(&self.perfil, &self.cfg, &url) {
-            Ok(()) => self.itens[i].pedida = Some(Instant::now()),
-            Err(e) => self.avisar(&format!("O motor não abriu: {e}"), Nivel::Alerta, 30),
+        self.itens[i].h = null_mut();
+        if !self.fila.contains(&i) && !self.abrindo.is_some_and(|(a, _)| a == i) {
+            self.fila.push(i);
+            self.proxima();
         }
     }
 
@@ -279,61 +341,44 @@ impl App for Navegador {
     }
 
     fn sair(&mut self) -> bool {
-        self.pids = janelas::processos_em(self.motor.pasta());
-        let abertas = janelas::janelas_de(&self.pids);
-        if abertas.is_empty() {
-            // Sem janelas, o motor fecha sozinho; espera um pouco para soltar os arquivos do perfil.
-            for _ in 0..30 {
-                if janelas::processos_em(self.motor.pasta()).is_empty() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            self.limpar();
+        if self.fim {
             return true;
         }
+        self.fila.clear();
         // O site pode perguntar se quer mesmo sair (laudo não copiado); a resposta é de quem usa.
-        for h in abertas {
-            janelas::fechar(h);
-        }
+        self.janelas_do_motor().into_iter().for_each(janelas::fechar);
         self.saindo = Some(Instant::now());
+        self.avisar("Fechando…", Nivel::Normal, 60);
         false
     }
 
     fn tique(&mut self) {
         self.tiques = self.tiques.wrapping_add(1);
+        let ativa = janelas::ativa();
         for j in &mut self.itens {
             if !j.h.is_null() && !janelas::viva(j.h) {
-                self.vistas.remove(&(j.h as usize));
                 j.h = null_mut();
+            } else if !j.h.is_null() && j.h == ativa {
+                self.ultima = ativa;
             }
         }
-        if let Some(t) = self.saindo {
-            if self.itens.iter().all(|j| j.h.is_null()) && janelas::janelas_de(&janelas::processos_em(self.motor.pasta())).is_empty() {
-                unsafe { PostMessageW(barra_hwnd(), WM_CLOSE, 0, 0) };
-            } else if t.elapsed() > Duration::from_secs(15) {
-                self.saindo = None;
-                self.avisar("Uma janela ficou aberta: responda a ela e clique em Sair", Nivel::Alerta, 15);
+        if let Some(desde) = self.saindo {
+            if !self.fim {
+                self.continuar_saida(desde);
             }
             return;
         }
-        let pedida = self.itens.iter().filter_map(|j| j.pedida).min();
-        if pedida.is_some() || self.tiques % 10 == 0 {
-            self.procurar_janelas();
-        }
-        if pedida.is_some_and(|t| t.elapsed() > Duration::from_secs(90)) {
-            for j in &mut self.itens {
-                j.pedida = None;
-            }
-            self.avisar("O motor não abriu a janela: clique de novo", Nivel::Alerta, 20);
-        }
+        self.esperar_janela();
+        self.proxima();
         if self.tiques % 4 == 0 {
             self.ram = janelas::memoria_fisica().0;
         }
         if self.area_pendente > 0 {
             self.conferir_area(barra_hwnd());
         }
-        self.laudos();
+        if self.itens.iter().any(|j| !j.h.is_null()) {
+            self.laudos();
+        }
         if self.aviso.as_ref().is_some_and(|(_, ate)| Instant::now() > *ate) {
             self.aviso = None;
         }

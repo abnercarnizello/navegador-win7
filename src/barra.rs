@@ -69,19 +69,11 @@ fn w(s: &str) -> Vec<u16> {
 
 // ---------------------------------------------------------------- caixas de mensagem
 
-fn caixa(dono: HWND, titulo: &str, texto: &str, tipo: u32) -> i32 {
-    // Sem dono, MB_TASKMODAL desabilita a barra enquanto a caixa estiver aberta.
-    let modal = if dono.is_null() { MB_TASKMODAL } else { 0 };
-    let (texto, titulo) = (w(texto), w(titulo));
-    unsafe { MessageBoxW(dono, texto.as_ptr(), titulo.as_ptr(), tipo | modal | MB_TOPMOST | MB_SETFOREGROUND) }
-}
-
-pub fn pergunta(dono: HWND, titulo: &str, texto: &str) -> bool {
-    caixa(dono, titulo, texto, MB_YESNO | MB_ICONQUESTION) == IDYES
-}
-
 pub fn erro(titulo: &str, texto: &str) {
-    caixa(null_mut(), titulo, texto, MB_OK | MB_ICONERROR);
+    let (texto, titulo) = (w(texto), w(titulo));
+    // Sem dono, MB_TASKMODAL desabilita a barra enquanto a caixa estiver aberta.
+    let tipo = MB_OK | MB_ICONERROR | MB_TASKMODAL | MB_TOPMOST | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(null_mut(), texto.as_ptr(), titulo.as_ptr(), tipo) };
 }
 
 // ---------------------------------------------------------------- instância única

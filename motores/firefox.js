@@ -43,3 +43,24 @@ user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("app.shield.optoutstudies.enabled", false);
 user_pref("app.normandy.enabled", false);
 user_pref("browser.ping-centre.telemetry", false);
+
+// Janela só com o site (userChrome.css), sem perder os botões de minimizar e fechar.
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.inTitlebar", 0);
+
+// Primeira execução em silêncio.
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+
+// Nome de paciente digitado num campo não deve virar sugestão nem voltar depois de uma queda.
+user_pref("browser.formfill.enable", false);
+user_pref("extensions.formautofill.addresses.enabled", false);
+user_pref("extensions.formautofill.creditCards.enabled", false);
+user_pref("browser.sessionstore.privacy_level", 2);
+user_pref("browser.sessionstore.resume_from_crash", false);
+
+// Copiar laudo com formatação e imprimir pela caixa do Windows, mais leve.
+user_pref("dom.events.asyncClipboard.clipboardItem", true);
+user_pref("print.prefer_system_dialog", true);

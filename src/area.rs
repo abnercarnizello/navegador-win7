@@ -1,8 +1,9 @@
 //! Área de transferência: dá formato RTF ao laudo copiado, para editores que não leem HTML.
 
 use crate::rtf;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::copy_nonoverlapping;
+use std::time::SystemTime;
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::Memory::*;
@@ -102,7 +103,7 @@ pub fn acrescentar_rtf(barra: HWND) -> Feito {
         }
     }
     let Some(a) = Aberta::abrir(barra) else { return Feito::Ocupada };
-    let Some(r) = a.ler(html).and_then(|b| rtf::recorte_cf_html(&b)).and_then(|c| rtf::html_para_rtf(&c.html)) else {
+    let Some(r) = a.ler(html).and_then(|b| rtf::recorte_cf_html(&b)).and_then(|h| rtf::html_para_rtf(&h)) else {
         return Feito::Nada;
     };
     if a.por(rtf_f, &com_nul(&r)) { Feito::Pronto } else { Feito::Nada }
@@ -122,19 +123,28 @@ fn por_rtf(barra: HWND, r: &str) -> Feito {
     if a.por(formato("Rich Text Format"), &com_nul(r)) & a.por(CF_UNICODETEXT, &texto) { Feito::Pronto } else { Feito::Nada }
 }
 
-/// Laudos que o botão "Copiar p/ Micromed" do gerador baixa em RTF.
-pub fn laudos_baixados(pasta: &Path) -> Vec<std::path::PathBuf> {
-    let Ok(d) = std::fs::read_dir(pasta) else { return Vec::new() };
-    let mut v: Vec<_> = d
+/// Laudos em RTF baixados pelo botão "Copiar p/ Micromed" do gerador depois de `inicio`, com a data.
+pub fn laudos_baixados(pasta: &Path, inicio: SystemTime) -> Vec<(PathBuf, SystemTime)> {
+    std::fs::read_dir(pasta)
+        .into_iter()
+        .flatten()
         .flatten()
         .filter(|e| {
             let n = e.file_name().to_string_lossy().to_lowercase();
-            n.starts_with("laudomicromed_") && n.ends_with(".rtf") && e.file_type().is_ok_and(|t| t.is_file())
+            n.starts_with("laudomicromed_") && n.ends_with(".rtf")
         })
-        .map(|e| e.path())
-        .collect();
-    v.sort();
-    v
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            let quando = m.modified().ok().filter(|q| *q >= inicio)?;
+            Some((e.path(), quando))
+        })
+        .collect()
+}
+
+pub fn esvaziar(barra: HWND) {
+    if let Some(_a) = Aberta::abrir(barra) {
+        unsafe { EmptyClipboard() };
+    }
 }
 
 /// Leva um laudo baixado para a área e apaga o arquivo. `Ocupada` se ainda está sendo gravado.

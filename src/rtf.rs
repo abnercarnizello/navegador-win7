@@ -3,18 +3,13 @@
 const LIMITE: usize = 4 * 1024 * 1024;
 const FUNDO: usize = 256; // níveis de tags com estilo próprio; além disso o texto segue, sem estilo novo
 
-pub struct Recorte {
-    pub html: String,
-    pub origem: Option<String>,
-}
-
 /// Interpreta o cabeçalho CF_HTML e devolve o fragmento copiado.
-pub fn recorte_cf_html(bytes: &[u8]) -> Option<Recorte> {
+pub fn recorte_cf_html(bytes: &[u8]) -> Option<String> {
     let bytes = bytes.split(|b| *b == 0).next()?;
     if bytes.len() > LIMITE {
         return None;
     }
-    let (mut pos, mut versao, mut origem) = (0, false, None);
+    let (mut pos, mut versao) = (0, false);
     let mut desloc: [Option<usize>; 4] = [None; 4]; // StartHTML, EndHTML, StartFragment, EndFragment
     while pos < bytes.len() {
         let resto = &bytes[pos..];
@@ -28,7 +23,6 @@ pub fn recorte_cf_html(bytes: &[u8]) -> Option<Recorte> {
             let valor = valor.trim();
             let n = match chave.trim().to_ascii_lowercase().as_str() {
                 "version" => { versao = true; None }
-                "sourceurl" => { origem.get_or_insert_with(|| valor.to_string()); None }
                 "starthtml" => Some(0),
                 "endhtml" => Some(1),
                 "startfragment" => Some(2),
@@ -49,7 +43,7 @@ pub fn recorte_cf_html(bytes: &[u8]) -> Option<Recorte> {
         _ => None,
     };
     let html = String::from_utf8_lossy(trecho(2, 3).or_else(|| trecho(0, 1))?).into_owned();
-    Some(Recorte { html, origem: origem.filter(|o| !o.is_empty()) })
+    Some(html)
 }
 
 // ---------- caracteres ----------
@@ -557,11 +551,10 @@ mod testes {
     #[test]
     fn cabecalho_cf_html() {
         let r = recorte_cf_html(&cf(LAUDO)).unwrap();
-        assert_eq!(r.html, LAUDO);
-        assert_eq!(r.origem.as_deref(), Some("file:///C:/laudo.html"));
+        assert_eq!(r, LAUDO);
         let t = "Version:1.0\nStartHTML:-1\nEndHTML:-1\nStartFragment:070\nEndFragment:073\n";
         let t = format!("{t:<70}oi!<b>");
-        assert_eq!(recorte_cf_html(t.as_bytes()).unwrap().html, "oi!");
+        assert_eq!(recorte_cf_html(t.as_bytes()).unwrap(), "oi!");
     }
 
     #[test]
@@ -569,7 +562,7 @@ mod testes {
         let mut ruim = cf("<b>\u{e9}x</b>");
         let n = ruim.len();
         ruim[n - 7] = 0xFF;
-        assert!(recorte_cf_html(&ruim).unwrap().html.contains('\u{FFFD}'));
+        assert!(recorte_cf_html(&ruim).unwrap().contains('\u{FFFD}'));
         for s in ["", "\0", "Version", ":::", "<b>oi</b>", "Version:0.9\r\n<b>x</b>",
             "Version:0.9\r\nStartFragment:5\r\nEndFragment:9\r\nabc",
             "Version:0.9\r\nStartFragment:60\r\nEndFragment:999999\r\nabc",

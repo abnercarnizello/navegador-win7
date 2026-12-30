@@ -15,8 +15,6 @@ pub struct Config {
     pub laudos: String,
     pub guardar_senhas: bool,
     pub apagar_tudo_ao_sair: bool,
-    /// Domínios que o motor nem tenta abrir (rastreadores).
-    pub bloquear: Vec<String>,
 }
 
 /// Escrito na primeira execução, se não houver navegador.ini.
@@ -29,7 +27,6 @@ pub fn ler(texto: &str) -> Config {
         laudos: "laudos".into(),
         guardar_senhas: false,
         apagar_tudo_ao_sair: false,
-        bloquear: Vec::new(),
     };
     let mut secao = String::new();
     for linha in texto.trim_start_matches('\u{feff}').lines() {
@@ -53,9 +50,6 @@ pub fn ler(texto: &str) -> Config {
             ("geral", "laudos") if !valor.is_empty() => c.laudos = valor.into(),
             ("geral", "guardar_senhas") => c.guardar_senhas = sim(valor),
             ("geral", "apagar_tudo_ao_sair") => c.apagar_tudo_ao_sair = sim(valor),
-            ("geral", "bloquear") => {
-                c.bloquear = valor.split(',').map(str::trim).filter(|d| dominio(d)).map(str::to_lowercase).collect()
-            }
             _ => {}
         }
     }
@@ -79,10 +73,6 @@ fn ultimo(c: &mut Config) -> &mut Destino {
 
 fn sim(v: &str) -> bool {
     matches!(v.to_lowercase().as_str(), "sim" | "s" | "1" | "true")
-}
-
-fn dominio(d: &str) -> bool {
-    d.contains('.') && d.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '*'))
 }
 
 fn endereco(u: &str) -> bool {
@@ -129,18 +119,16 @@ mod testes {
         assert_eq!(c.destinos.len(), 1);
         assert_eq!(c.destinos[0].url, "https://amigoapp.com.br/");
         assert!(!c.guardar_senhas && !c.apagar_tudo_ao_sair);
-        assert!(!c.bloquear.is_empty());
     }
 
     #[test]
     fn varios_destinos_e_lixo() {
         let c = ler("\u{feff}[destino]\r\nnome = A\r\nurl=https://a.com/x?y=1\r\nlixo\r\n[destino]\nurl=http://127.0.0.1:8765/\n\
-                     [destino]\nurl=file:///c:/x\n[destino]\nurl=https://a.com --no-sandbox\n[geral]\nguardar_senhas = SIM\nbloquear = a.com, b , *.c.com");
+                     [destino]\nurl=file:///c:/x\n[destino]\nurl=https://a.com --no-sandbox\n[geral]\nguardar_senhas = SIM");
         assert_eq!(c.destinos.len(), 2);
         assert_eq!(c.destinos[0].url, "https://a.com/x?y=1");
         assert_eq!(c.destinos[1].nome, "127.0.0.1:8765");
         assert!(c.guardar_senhas);
-        assert_eq!(c.bloquear, ["a.com", "*.c.com"]);
     }
 
     #[test]
