@@ -119,6 +119,12 @@ def kit():
     vc = sorted((raiz / "VC/Tools/MSVC").glob("14.*"))[-1].name
     v = "10.0.26100.0"
     vcd, inc, lib = ["VC", "Tools", "MSVC", vc], ["Windows Kits", "10", "Include", v], ["Windows Kits", "10", "Lib", v]
+    # O threads.h deste compilador usa duas macros que só o SDK 26100 mais novo define.
+    threads = raiz.joinpath(*vcd, "include", "threads.h")
+    texto = threads.read_text(encoding="utf-8")
+    macros = "".join(f"#ifndef {n}\n#define {n}\n#endif\n" for n in
+                     ("_UCRT_DISABLE_CLANG_WARNINGS", "_UCRT_RESTORE_CLANG_WARNINGS"))
+    threads.write_text(texto.replace("#include <time.h>\n", "#include <time.h>\n" + macros, 1), encoding="utf-8")
     env = {"VSINSTALLDIR": [["."]], "VCINSTALLDIR": [["VC"]],
            "INCLUDE": [vcd + ["include"]] + [inc + [d] for d in ("um", "shared", "winrt", "ucrt")],
            "LIB": [vcd + ["lib", "x64"], lib + ["um", "x64"], lib + ["ucrt", "x64"]],
