@@ -147,15 +147,11 @@ pub fn esvaziar(barra: HWND) {
     }
 }
 
-/// Leva um laudo baixado para a área e apaga o arquivo. `Ocupada` se ainda está sendo gravado.
+/// Leva um laudo baixado para a área. `Ocupada` se ainda está sendo gravado.
 pub fn laudo_para_area(barra: HWND, arquivo: &Path) -> Feito {
     let Ok(b) = std::fs::read(arquivo) else { return Feito::Ocupada };
     if b.len() > 8 << 20 || !b.starts_with(b"{\\rtf") || !b.is_ascii() || b.trim_ascii_end().last() != Some(&b'}') {
         return Feito::Ocupada;
     }
-    let f = por_rtf(barra, &String::from_utf8_lossy(&b));
-    if matches!(f, Feito::Pronto) {
-        let _ = std::fs::remove_file(arquivo);
-    }
-    f
+    por_rtf(barra, &String::from_utf8_lossy(&b))
 }

@@ -146,7 +146,7 @@ $prefsNeutras = @(
     'user_pref("browser.shell.checkDefaultBrowser", false);'
     'user_pref("browser.startup.homepage_override.mstone", "ignore");'
     'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);')
-$flagsNeutras = @('--no-first-run', '--no-default-browser-check')
+$flagsNeutras = @('--no-first-run', '--no-default-browser-check', '--disable-features=Translate')  # o balão de tradução contaria como janela
 $prefsEnxutas = Get-Content (Join-Path $PSScriptRoot '../motores/firefox.js')
 $flagsEnxutas = @(Get-Content (Join-Path $PSScriptRoot '../motores/supermium.txt') | Where-Object { $_ -match '^--' })
 

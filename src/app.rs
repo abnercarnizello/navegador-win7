@@ -56,6 +56,8 @@ struct Navegador {
     area_nossa: Option<u32>,
     laudos_feitos: HashSet<(PathBuf, SystemTime)>,
     laudo_tentativas: u8,
+    /// Laudos já na área, a apagar daqui a pouco: na hora, o motor acusaria erro no download.
+    apagar: Vec<(PathBuf, Instant)>,
     saindo: Option<Instant>,
     fim: bool,
 }
@@ -116,7 +118,7 @@ fn montar() -> Result<Navegador, String> {
         fila: Vec::new(), abrindo: None, trocando: None, ligada: Instant::now(), vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
         tiques: 0, aviso: None, ram: janelas::memoria_fisica().0,
         area_vista: area::numero(), area_pendente: 0, area_nossa: None,
-        laudos_feitos: HashSet::new(), laudo_tentativas: 0, saindo: None, fim: false,
+        laudos_feitos: HashSet::new(), laudo_tentativas: 0, apagar: Vec::new(), saindo: None, fim: false,
     };
     n.clicar(0);
     Ok(n)
@@ -228,10 +230,11 @@ impl Navegador {
             self.area_vista = area::numero();
             self.area_nossa = Some(self.area_vista);
             self.avisar("Laudo formatado: cole com Ctrl+V", Nivel::Bom, 12);
+            self.apagar.push((a.clone(), Instant::now()));
         } else {
             self.avisar("Não consegui ler o laudo: copie de novo", Nivel::Alerta, 12);
         }
-        // Lembrado mesmo se o arquivo não pôde ser apagado: não volta por cima do que você copiar depois.
+        // Lembrado: não volta por cima do que você copiar depois.
         self.laudos_feitos.insert((a, quando));
     }
 
@@ -261,6 +264,9 @@ impl Navegador {
     }
 
     fn limpar(&self) {
+        for (a, _) in &self.apagar {
+            let _ = fs::remove_file(a);
+        }
         if self.cfg.apagar_tudo_ao_sair {
             let _ = fs::remove_dir_all(&self.perfil);
             if self.area_nossa == Some(area::numero()) {
@@ -389,6 +395,7 @@ impl App for Navegador {
         if self.itens.iter().any(|j| !j.h.is_null()) {
             self.laudos();
         }
+        self.apagar.retain(|(a, t)| t.elapsed() < Duration::from_secs(10) || (fs::remove_file(a).is_err() && a.exists()));
         if self.aviso.as_ref().is_some_and(|(_, ate)| Instant::now() > *ate) {
             self.aviso = None;
         }

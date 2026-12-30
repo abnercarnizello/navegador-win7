@@ -124,9 +124,9 @@ try {
     $null = Esperar { (Em-STA $lerArea).TextoRtf -match 'MICROMED' } 12
     $b = Em-STA $lerArea
     Conferir 'botão Micromed: laudo na área, formatado' ($b.TextoRtf -match 'TÍTULO MICROMED' -and $b.Alinhamento -eq 'Center' -and $b.Negrito) ($b.TextoRtf -replace '\s+', ' ')
+    Start-Sleep 2; Foto '4-micromed'
     $baixados = Join-Path $env:USERPROFILE 'Downloads'
-    Conferir 'botão Micromed: arquivo apagado' (-not (Get-ChildItem $baixados -Filter 'LaudoMicromed_*' -ErrorAction SilentlyContinue))
-    Foto '4-micromed'
+    Conferir 'botão Micromed: arquivo apagado' (Esperar { -not (Get-ChildItem $baixados -Filter 'LaudoMicromed_*' -ErrorAction SilentlyContinue) } 15)
 
     # O Windows pode informar o caminho pela junção ou pelo destino dela.
     $raiz = @((Join-Path $base 'motor'), (Resolve-Path $Motor).Path) | ForEach-Object { $_.TrimEnd('\') + '\' } |
