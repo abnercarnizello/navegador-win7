@@ -1,0 +1,77 @@
+# Mede um motor que não pode ser publicado: ele chega cifrado para a chave que esta máquina acabou de criar.
+# A chave privada nunca sai daqui; o ramo com os dados cifrados é apagado no fim.
+name: medir-cifrado
+on:
+  push:
+    branches: [medir-cifrado]
+permissions:
+  contents: write
+concurrency: { group: medir-cifrado, cancel-in-progress: true }
+jobs:
+  medir:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env: { PYTHONUTF8: 1 }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cria a chave e espera o motor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          export MSYS_NO_PATHCONV=1
+          openssl genrsa -out privada.pem 4096 2>/dev/null
+          mkdir chave; openssl rsa -in privada.pem -pubout -out chave/chave.pem 2>/dev/null
+          cd chave; git init -q -b x; git add chave.pem
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "chave $GITHUB_RUN_ID"
+          auth=$(git -C "$GITHUB_WORKSPACE" config --get-all http.https://github.com/.extraheader || true)
+          [ -n "$auth" ] || auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)"
+          echo "::add-mask::$auth"
+          r=https://github.com/$GITHUB_REPOSITORY
+          git -c http.extraheader="$auth" push -qf "$r" x:refs/heads/troca-chave
+          cd ..; mkdir dados; cd dados; git init -q
+          for i in $(seq 200); do
+            if git -c http.extraheader="$auth" fetch -q --depth=1 "$r" "refs/heads/troca-dados-$GITHUB_RUN_ID" 2>/dev/null; then ok=1; break; fi
+            sleep 15
+          done
+          [ "${ok:-}" ] || { echo "::error::o motor não chegou"; exit 1; }
+          git checkout -q FETCH_HEAD
+          openssl pkeyutl -decrypt -inkey ../privada.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in chave.bin -out ../k
+          read -r k iv soma < ../k
+          cat parte-* | openssl enc -d -aes-256-ctr -K "$k" -iv "$iv" > ../motor.zip
+          rm ../k ../privada.pem
+          echo "$soma *../motor.zip" | sha256sum -c --quiet
+          git -c http.extraheader="$auth" push -q "$r" ":refs/heads/troca-dados-$GITHUB_RUN_ID" ":refs/heads/troca-chave"
+          cd ..; 7z x motor.zip -omotor -y >/dev/null; rm motor.zip
+          ls -la motor/motor64 | head -40
+      - name: Prepara os dois motores
+        id: p
+        shell: pwsh
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: |
+          $novo = "$env:RUNNER_TEMP\motor\motor64"
+          if (-not (Test-Path "$novo/chrome.exe")) { 'Ensaio: a troca funcionou, sem motor para medir.'; exit 0 }
+          . ferramentas/motores.ps1
+          $base = "$env:RUNNER_TEMP/base"; $null = New-Item -ItemType Directory $base
+          $f = Get-Motores @('supermium64') $base
+          $fabrica = $f.Pasta.TrimEnd('\')
+          Copy-Item (Get-ChildItem $fabrica -Recurse -Filter d3dcompiler_47.dll | Select-Object -First 1).FullName $novo
+          "novo=$novo" >> $env:GITHUB_OUTPUT
+          "fabrica=$fabrica" >> $env:GITHUB_OUTPUT
+      - name: Funções do Windows que o motor pede
+        if: ${{ steps.p.outputs.novo }}
+        shell: pwsh
+        run: |
+          $d = '${{ steps.p.outputs.novo }}'
+          python chromium/confere_importacoes.py ferramentas $d/chrome.exe $d/chrome_elf.dll $d/chrome.dll
+      - name: Motor novo
+        if: ${{ !cancelled() && steps.p.outputs.novo }}
+        shell: pwsh
+        run: ./chromium/fumaca_motor.ps1 '${{ steps.p.outputs.novo }}' -Saida fumaca/novo
+      - name: Motor de fábrica
+        if: ${{ !cancelled() && steps.p.outputs.novo }}
+        shell: pwsh
+        run: ./chromium/fumaca_motor.ps1 '${{ steps.p.outputs.fabrica }}' -Saida fumaca/fabrica
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.p.outputs.novo }}
+        with: { name: medida, path: fumaca, retention-days: 14 }
