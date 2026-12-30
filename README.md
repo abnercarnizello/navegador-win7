@@ -17,6 +17,8 @@ Uma barra em Rust (2,4 MB de memória) fica no topo da tela com um botão por de
 
 O pacote está na pasta [baixar](baixar). O passo a passo está no [LEIA-ME](pacote/LEIA-ME.txt) que vem dentro dele. Quem monta o zip é o GitHub Actions, com `ferramentas/empacota.sh`, e o teste de ponta a ponta roda também com ele.
 
+Vão dois programas do mesmo código: `Navegador.exe`, ligado pelo MinGW, e `Navegador2.exe`, pelo compilador da Microsoft. Se nada abrir, `SE-NAO-ABRIR.bat` testa os dois e mostra o motivo, e `ABRIR-SEM-BARRA.bat` abre os destinos direto no motor. O programa anota as etapas em `registro.txt`, sem endereços nem nomes de arquivo.
+
 ## Segurança
 
 - O Windows 7 não recebe correções da Microsoft desde 2020 (2023 com suporte pago). Nenhum navegador resolve isso.
@@ -52,6 +54,7 @@ python3 ferramentas/confere_win7.py target/i686-win7-windows-gnu/release/navegad
 
 - `src/barra.rs`: a barra (AppBar do Windows). `src/janelas.rs`: processos e janelas do motor. `src/motor.rs`: perfil e abertura do motor. `src/area.rs` e `src/rtf.rs`: área de transferência e conversão de HTML para RTF. `src/app.rs`: junta tudo.
 - `ferramentas/confere_win7.py`: reprova o exe que importa função posterior ao Windows 7 SP1, usa AVX ou sai sem ASLR e DEP. A lista de funções vem dos metadados oficiais da Microsoft.
+- `src/registro.rs`: registro das etapas, aviso de queda e vigia de travamento. `ferramentas/falhas.ps1` testa isso e os dois `.bat`.
 - `ferramentas/fumaca.ps1`: teste de ponta a ponta num Windows com área de trabalho, a cada push, com o motor de verdade. Os prints ficam no ramo `prints`.
 - O Firefox ESR 115 também serve de motor (basta pôr a pasta dele em `motor`), mas não entende parte do CSS de sites atuais, e a Mozilla só promete correções no Windows 7 até março de 2027.
 

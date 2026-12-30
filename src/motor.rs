@@ -3,7 +3,7 @@
 use crate::config::Config;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::{fs, io};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -76,7 +76,7 @@ impl Motor {
     }
 
     /// Abre o endereço numa janela própria; se o motor já roda, ele só recebe o pedido.
-    pub fn abrir(&self, perfil: &Path, url: &str) -> io::Result<()> {
+    pub fn abrir(&self, perfil: &Path, url: &str) -> io::Result<Child> {
         let mut cmd = Command::new(&self.exe);
         match self.tipo {
             Tipo::Firefox => {
@@ -89,7 +89,7 @@ impl Motor {
             }
         }
         cmd.current_dir(self.pasta()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        cmd.spawn().map(drop)
+        cmd.spawn()
     }
 
     /// Pastas de cache dentro do perfil: saem ao fechar.

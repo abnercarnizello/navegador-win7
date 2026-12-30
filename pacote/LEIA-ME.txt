@@ -1,13 +1,20 @@
 ﻿NAVEGADOR PARA WINDOWS 7
 
 INSTALAR
-1. Extraia esta pasta em C:\Navegador (não use Arquivos de Programas).
+1. Extraia este zip direto em C:\ para ficar C:\Navegador (não use Arquivos de Programas).
+   Se já havia uma versão, aceite substituir: motor, laudos e perfil continuam.
 2. Baixe o motor, o Supermium de 32 bits, em:
    https://github.com/win32ss/supermium/releases
    O arquivo é o supermium_150_32_nonsetup.zip, ou o "32_nonsetup.zip" da versão mais nova.
 3. Extraia esse zip dentro de C:\Navegador\motor.
 4. Copie seus geradores de laudo (.html) para C:\Navegador\laudos. Cada um vira um botão.
 5. Abra Navegador.exe. Para um atalho: botão direito nele, Enviar para, Área de trabalho.
+
+SE NÃO ABRIR
+1. Abra SE-NAO-ABRIR.bat. Em cerca de 1 minuto ele testa o programa e mostra o motivo na tela.
+2. Tire uma foto dessa tela. O mesmo texto fica em resultado.txt.
+Para trabalhar enquanto isso, ABRIR-SEM-BARRA.bat abre o sistema e os geradores sem a barra.
+Navegador2.exe é o mesmo programa montado de outro jeito: se só ele abrir, use ele.
 
 USAR
 - A barra fica no topo da tela, com um botão por destino. O primeiro abre sozinho.

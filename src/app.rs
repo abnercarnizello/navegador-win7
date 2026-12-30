@@ -5,14 +5,16 @@ use crate::barra::{self, App, Aviso, Botao, Estado, Nivel};
 use crate::config::{self, Config, Destino};
 use crate::janelas;
 use crate::motor::{self, Motor};
+use crate::registro;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::ptr::null_mut;
 use std::time::{Duration, Instant, SystemTime};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
 // windows-sys pega CoTaskMemFree da combase.dll, que o Windows 7 não tem.
@@ -21,7 +23,6 @@ unsafe extern "system" {
     fn CoTaskMemFree(p: *const std::ffi::c_void);
 }
 
-const TITULO: &str = "Navegador";
 /// Abaixo disso o PC começa a trocar memória com o disco.
 const RAM_BAIXA: u64 = 200 << 20;
 
@@ -39,6 +40,10 @@ struct Navegador {
     /// Um pedido por vez ao motor: dois processos subindo no mesmo perfil brigam.
     fila: Vec<usize>,
     abrindo: Option<(usize, Instant)>,
+    /// Último processo do motor que abrimos, para saber com que código saiu.
+    filho: Option<Child>,
+    /// O primeiro destino abre depois que a barra já está na tela.
+    comecou: bool,
     /// Janela que apareceu e logo sumiu: o motor pode trocá-la por outra ao iniciar.
     trocando: Option<(usize, Instant)>,
     ligada: Instant,
@@ -62,20 +67,27 @@ struct Navegador {
     fim: bool,
 }
 
-pub fn iniciar() -> i32 {
-    if barra::ja_aberta() {
+pub fn iniciar(teste: Option<&str>) -> i32 {
+    registro::etapa("procurando outra cópia aberta");
+    if teste.is_none() && barra::ja_aberta() {
+        registro::anotar("já havia uma barra na tela: veio para a frente");
         return 0;
     }
-    match montar() {
-        Ok(n) => barra::rodar(Box::new(n)),
+    registro::vigiar();
+    if let Some(como) = teste.and_then(|t| t.strip_prefix("--teste=")) {
+        registro::provocar(como);
+    }
+    match montar(teste.is_some()) {
+        Ok(n) => barra::rodar(Box::new(n), teste.is_some()),
         Err(e) => {
-            barra::erro(TITULO, &e);
-            1
+            registro::erro(&e);
+            registro::SAIDA_ERRO
         }
     }
 }
 
-fn montar() -> Result<Navegador, String> {
+fn montar(teste: bool) -> Result<Navegador, String> {
+    registro::etapa("lendo navegador.ini");
     let exe = std::env::current_exe().map_err(|e| format!("Não achei a pasta do programa: {e}"))?;
     let base = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let ini = base.join("navegador.ini");
@@ -87,11 +99,14 @@ fn montar() -> Result<Navegador, String> {
         }
     };
     let cfg = config::ler(&texto);
+    registro::etapa("procurando o motor");
     let pasta_motor = base.join(&cfg.motor);
     let motor = motor::achar(&pasta_motor).ok_or_else(|| {
         format!("Falta o motor em {}.\n\nExtraia ali o pacote do motor, como diz o LEIA-ME, e abra de novo.", pasta_motor.display())
     })?;
 
+    registro::anotar(&format!("motor: {:?}", motor.tipo));
+    registro::etapa("lendo a pasta dos laudos");
     let laudos = base.join(&cfg.laudos);
     let _ = fs::create_dir_all(&laudos);
     let mut destinos = cfg.destinos.clone();
@@ -100,6 +115,8 @@ fn montar() -> Result<Navegador, String> {
         return Err("Nenhum destino: preencha o navegador.ini ou ponha um gerador .html na pasta laudos.".into());
     }
 
+    registro::anotar(&format!("botões: {}", destinos.len()));
+    registro::etapa("preparando o perfil");
     let perfil = base.join("perfil");
     let downloads = pasta_downloads().unwrap_or_else(|| base.join("downloads"));
     if janelas::processos_em(motor.pasta()).is_empty() {
@@ -113,15 +130,15 @@ fn montar() -> Result<Navegador, String> {
     }
 
     let itens = destinos.into_iter().map(|destino| Janela { destino, h: null_mut() }).collect();
-    let mut n = Navegador {
+    registro::etapa("criando a barra");
+    Ok(Navegador {
         cfg, motor, perfil, downloads, itens,
-        fila: Vec::new(), abrindo: None, trocando: None, ligada: Instant::now(), vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
+        fila: Vec::new(), abrindo: None, filho: None, comecou: teste, trocando: None, ligada: Instant::now(),
+        vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
         tiques: 0, aviso: None, ram: janelas::memoria_fisica().0,
         area_vista: area::numero(), area_pendente: 0, area_nossa: None,
         laudos_feitos: HashSet::new(), laudo_tentativas: 0, apagar: Vec::new(), saindo: None, fim: false,
-    };
-    n.clicar(0);
-    Ok(n)
+    })
 }
 
 /// Cada .html da pasta vira um destino, em ordem alfabética.
@@ -146,8 +163,9 @@ fn geradores(pasta: &Path) -> Vec<Destino> {
 fn pasta_downloads() -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     unsafe {
+        // Sem conferir a pasta: num PC de rede, ela pode apontar para um servidor lento.
         let mut p = null_mut();
-        let ok = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut p) >= 0 && !p.is_null();
+        let ok = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY as u32, null_mut(), &mut p) >= 0 && !p.is_null();
         let s = ok.then(|| {
             let n = (0..32_768).take_while(|&i| *p.add(i) != 0).count();
             PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(p, n)))
@@ -184,8 +202,15 @@ impl Navegador {
         // O que já está aberto (popup do site, sessão que caiu) não é a janela deste pedido.
         self.vistas = self.janelas_do_motor().into_iter().map(|h| h as usize).collect();
         match self.motor.abrir(&self.perfil, &self.itens[i].destino.url) {
-            Ok(()) => self.abrindo = Some((i, Instant::now())),
-            Err(e) => self.avisar(&format!("O motor não abriu: {e}"), Nivel::Alerta, 30),
+            Ok(filho) => {
+                registro::anotar(&format!("pedido ao motor: botão {}", i + 1));
+                self.filho = Some(filho);
+                self.abrindo = Some((i, Instant::now()));
+            }
+            Err(e) => {
+                registro::anotar(&format!("ERRO: o motor não abriu: {e}"));
+                self.avisar(&format!("O motor não abriu: {e}"), Nivel::Alerta, 30);
+            }
         }
     }
 
@@ -195,6 +220,7 @@ impl Navegador {
         let Some((i, desde)) = self.abrindo.or(trocando) else { return };
         let pids = janelas::processos_em(self.motor.pasta());
         if let Some(h) = janelas::janelas_de(&pids).into_iter().rfind(|h| !self.vistas.contains(&(*h as usize))) {
+            registro::anotar(&format!("janela do botão {} aberta", i + 1));
             self.itens[i].h = h;
             self.abrindo = None;
             self.ligada = Instant::now();
@@ -205,9 +231,13 @@ impl Navegador {
             self.trocando = trocando;
         } else if pids.is_empty() && desde.elapsed() > Duration::from_secs(10) {
             self.abrindo = None;
-            self.avisar("O motor fechou sozinho: clique de novo", Nivel::Alerta, 30);
+            let codigo = self.filho.as_mut().and_then(|f| f.try_wait().ok().flatten()).and_then(|s| s.code());
+            let codigo = codigo.map_or(String::new(), |c| format!(" (código 0x{c:08X})"));
+            registro::anotar(&format!("ERRO: o motor fechou sozinho{codigo}"));
+            self.avisar(&format!("O motor fechou sozinho{codigo}: clique de novo"), Nivel::Alerta, 30);
         } else if desde.elapsed() > Duration::from_secs(120) {
             self.abrindo = None;
+            registro::anotar("ERRO: o motor não abriu a janela em 2 minutos");
             self.avisar("O motor não abriu a janela: clique de novo", Nivel::Alerta, 30);
         }
     }
@@ -367,6 +397,10 @@ impl App for Navegador {
 
     fn tique(&mut self) {
         self.tiques = self.tiques.wrapping_add(1);
+        if !self.comecou {
+            self.comecou = true;
+            self.clicar(0);
+        }
         let ativa = janelas::ativa();
         for (i, j) in self.itens.iter_mut().enumerate() {
             if !j.h.is_null() && !janelas::viva(j.h) {

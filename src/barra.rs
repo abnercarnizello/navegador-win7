@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of, zeroed};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
@@ -16,6 +17,8 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use crate::registro;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Estado {
@@ -60,6 +63,8 @@ pub trait App {
 const CLASSE: &str = "NavegadorWin7Barra";
 const TITULO: &str = "Navegador";
 const WM_APPBAR: u32 = WM_APP + 1;
+/// Fim do teste de abertura.
+const WM_FIM: u32 = WM_APP + 2;
 const TIMER: usize = 1;
 const ATALHO: i32 = 1;
 
@@ -69,11 +74,20 @@ fn w(s: &str) -> Vec<u16> {
 
 // ---------------------------------------------------------------- caixas de mensagem
 
+static MOSTRANDO_ERRO: AtomicBool = AtomicBool::new(false);
+
+/// Há uma caixa de erro esperando resposta: a demora é de quem lê, não do programa.
+pub fn mostrando_erro() -> bool {
+    MOSTRANDO_ERRO.load(Ordering::Relaxed)
+}
+
 pub fn erro(titulo: &str, texto: &str) {
+    MOSTRANDO_ERRO.store(true, Ordering::Relaxed);
     let (texto, titulo) = (w(texto), w(titulo));
     // Sem dono, MB_TASKMODAL desabilita a barra enquanto a caixa estiver aberta.
     let tipo = MB_OK | MB_ICONERROR | MB_TASKMODAL | MB_TOPMOST | MB_SETFOREGROUND;
     unsafe { MessageBoxW(null_mut(), texto.as_ptr(), titulo.as_ptr(), tipo) };
+    MOSTRANDO_ERRO.store(false, Ordering::Relaxed);
 }
 
 // ---------------------------------------------------------------- instância única
@@ -85,11 +99,14 @@ pub fn ja_aberta() -> bool {
         let classe = w(CLASSE);
         // O handle fica aberto até o processo acabar, de propósito.
         let mutex = CreateMutexW(null(), 0, w(&format!("Local\\{CLASSE}")).as_ptr());
-        for _ in 0..50 {
+        for _ in 0..100 {
             let h = FindWindowW(classe.as_ptr(), null());
-            if !h.is_null() {
-                SetForegroundWindow(h);
-                return true;
+            if !h.is_null() && IsWindowVisible(h) != 0 {
+                if IsHungAppWindow(h) == 0 {
+                    SetForegroundWindow(h);
+                    return true;
+                }
+                break;
             }
             if mutex.is_null() {
                 return false;
@@ -99,7 +116,10 @@ pub fn ja_aberta() -> bool {
                 return false;
             }
         }
-        true
+        // Outra cópia está presa sem responder: sai ela e fica esta.
+        crate::janelas::encerrar_copias();
+        WaitForSingleObject(mutex, 5000);
+        false
     }
 }
 
@@ -716,6 +736,9 @@ impl Barra {
                 }
 
                 WM_CLOSE => self.fechar(h),
+                WM_FIM => {
+                    DestroyWindow(h);
+                }
                 WM_ENDSESSION => {
                     if wp != 0 {
                         self.remover(h);
@@ -783,7 +806,7 @@ unsafe extern "system" fn procedimento(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 }
 
 /// Cria a barra e roda o laço de mensagens até ela fechar.
-pub fn rodar(app: Box<dyn App>) -> i32 {
+pub fn rodar(app: Box<dyn App>, teste: bool) -> i32 {
     unsafe {
         let tela = GetDC(null_mut());
         let dpi = match GetDeviceCaps(tela, LOGPIXELSY as i32) {
@@ -839,18 +862,28 @@ pub fn rodar(app: Box<dyn App>) -> i32 {
             &barra as *const Barra as *const c_void,
         );
         if h.is_null() {
-            erro(TITULO, "Não foi possível criar a barra do navegador.");
-            return 1;
+            registro::erro(&format!("Não foi possível criar a barra do navegador: {}", std::io::Error::last_os_error()));
+            return registro::SAIDA_ERRO;
         }
 
         barra.criar_dica(h);
         barra.atualizar(h);
+        // Na tela antes de falar com o Explorer, que pode demorar a responder.
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+        UpdateWindow(h);
+        registro::visivel();
         barra.registrar(h);
+        registro::anotar("espaço no topo reservado");
         AddClipboardFormatListener(h);
         RegisterHotKey(h, ATALHO, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, b'B' as u32);
         SetTimer(h, TIMER, 500, None);
-        ShowWindow(h, SW_SHOWNOACTIVATE);
-        UpdateWindow(h);
+        if teste {
+            let alvo = h as usize;
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                PostMessageW(alvo as HWND, WM_FIM, 0, 0);
+            });
+        }
 
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {

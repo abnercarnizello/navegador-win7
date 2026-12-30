@@ -1,6 +1,6 @@
 [package]
 name = "navegador"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Navegador enxuto para Windows 7 com pouca memória"
@@ -16,7 +16,8 @@ features = [
   "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole",
   "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug",
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Controls",
-  "Win32_Security",
+  "Win32_Security", "Wdk_System_SystemServices", "Win32_System_RemoteDesktop",
+  "Win32_System_Kernel",
 ]
 
 [profile.release]

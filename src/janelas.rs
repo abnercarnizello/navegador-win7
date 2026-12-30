@@ -6,6 +6,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -61,6 +62,32 @@ pub fn processos_em(pasta: &Path) -> Vec<u32> {
         }
     }
 
+    processos().into_iter().filter(|&p| caminho(p).is_some_and(|c| prefixos.iter().any(|p| c.starts_with(p)))).collect()
+}
+
+/// Fecha à força as outras cópias deste mesmo exe nesta sessão do Windows.
+pub fn encerrar_copias() {
+    let eu = std::process::id();
+    let sessao = |pid: u32| unsafe {
+        let mut s = 0;
+        (ProcessIdToSessionId(pid, &mut s) != 0).then_some(s)
+    };
+    let Some(exe) = caminho(eu) else { return };
+    for pid in processos() {
+        if pid != eu && sessao(pid) == sessao(eu) && caminho(pid).as_ref() == Some(&exe) {
+            unsafe {
+                let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+                if !h.is_null() {
+                    let h = Alca(h);
+                    let ok = TerminateProcess(h.0, 1) != 0;
+                    crate::registro::anotar(&format!("cópia presa encerrada: {ok}"));
+                }
+            }
+        }
+    }
+}
+
+fn processos() -> Vec<u32> {
     let mut pids = Vec::new();
     unsafe {
         let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -73,7 +100,7 @@ pub fn processos_em(pasta: &Path) -> Vec<u32> {
         let mut tem = Process32FirstW(foto.0, &mut e) != 0;
         while tem {
             let pid = e.th32ProcessID;
-            if pid != 0 && caminho(pid).is_some_and(|c| prefixos.iter().any(|p| c.starts_with(p))) {
+            if pid != 0 {
                 pids.push(pid);
             }
             tem = Process32NextW(foto.0, &mut e) != 0;
