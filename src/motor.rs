@@ -17,10 +17,8 @@ pub struct Motor {
     pub exe: PathBuf,
 }
 
-const NOMES: [(&str, Tipo); 4] = [
+const NOMES: [(&str, Tipo); 2] = [
     ("chrome.exe", Tipo::Chromium),
-    ("r3dfox.exe", Tipo::Firefox),
-    ("r3dfox_esr.exe", Tipo::Firefox),
     ("firefox.exe", Tipo::Firefox),
 ];
 

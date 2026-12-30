@@ -31,7 +31,6 @@ function Get-FonteGitHub([string]$nome, [string]$repo, [string]$padrao, [string]
     throw "nenhuma versão de $nome com pacote de 32 bits"
 }
 function Get-FonteSupermium { Get-FonteGitHub supermium win32ss/supermium '_(32|x86)_nonsetup\.zip$' supermium.zip }
-function Get-FonteR3dfox { Get-FonteGitHub r3dfox Eclipse-Community/r3dfox '^r3dfox_esr-.*win32\.portable\.7z$' r3dfox.7z }
 
 function Test-I386([string]$exe) {
     $b = [IO.File]::ReadAllBytes($exe)
@@ -40,7 +39,7 @@ function Test-I386([string]$exe) {
 
 function Get-Motores([string[]]$Motor, [string]$base) {
     $fontes = @(foreach ($m in $Motor) {
-        switch ($m) { firefox { Get-FonteFirefox } r3dfox { Get-FonteR3dfox } supermium { Get-FonteSupermium } }
+        switch ($m) { firefox { Get-FonteFirefox } supermium { Get-FonteSupermium } }
     })
     $fontes | ForEach-Object -Parallel {
         $ProgressPreference = 'SilentlyContinue'
@@ -55,7 +54,7 @@ function Get-Motores([string[]]$Motor, [string]$base) {
         $partes = $f.Nome -eq 'firefox' ? @('core') : @()
         & 7z x $f.Destino "-o$pasta" -y @partes | Out-Null
         if ($LASTEXITCODE) { throw "7z falhou em $($f.Nome)" }
-        $programa = @{ firefox = 'firefox.exe'; r3dfox = 'r3dfox*.exe'; supermium = 'chrome.exe' }[$f.Nome]
+        $programa = @{ firefox = 'firefox.exe'; supermium = 'chrome.exe' }[$f.Nome]
         $exe = Get-ChildItem $pasta -Recurse -File -Filter $programa | Select-Object -First 1
         if (-not $exe) {
             Get-ChildItem $pasta -Recurse -File -Filter *.exe | ForEach-Object { Write-Host $_.FullName }

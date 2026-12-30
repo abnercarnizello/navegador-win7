@@ -13,7 +13,7 @@ jobs:
   memoria:
     strategy:
       fail-fast: false
-      matrix: { motor: [firefox, r3dfox, supermium] }
+      matrix: { motor: [firefox, supermium] }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

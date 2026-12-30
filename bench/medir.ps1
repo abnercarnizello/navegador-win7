@@ -1,11 +1,11 @@
 #Requires -Version 7
 <#
-Mede a memória do Firefox ESR 115, do r3dfox e do Supermium, todos de 32 bits, com duas janelas abertas.
--Motor mede só um deles (o workflow roda os três em paralelo).
+Mede a memória do Firefox ESR 115 e do Supermium, ambos de 32 bits, com duas janelas abertas.
+-Motor mede só um deles (o workflow roda os dois em paralelo).
 Pensado para o windows-latest do GitHub Actions. Só encerra processos dos motores que ele mesmo extraiu.
 Saída: tabela em $GITHUB_STEP_SUMMARY (ou na tela) e bench/resultado.json.
 #>
-param([int]$Repeticoes = 2, [ValidateSet('firefox', 'r3dfox', 'supermium')][string[]]$Motor = @('firefox', 'r3dfox', 'supermium'))
+param([int]$Repeticoes = 2, [ValidateSet('firefox', 'supermium')][string[]]$Motor = @('firefox', 'supermium'))
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -132,7 +132,9 @@ function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
         $abrir = { param($url) @('-new-window', $url) }
     } else {
         $comuns = @("--user-data-dir=$perfil") + $config.Flags
-        $abrir = { param($url) @('--new-window', $url) }
+        # A casca abre em --app; o navegador comum, em janela com abas.
+        $modo = $config.Nome -like '*enxuto*' ? '--app=' : '--new-window '
+        $abrir = { param($url) "$modo$url" -split ' ' }
     }
     try {
         $relogio = [Diagnostics.Stopwatch]::StartNew()
@@ -194,8 +196,6 @@ $flagsEnxutas = @(Get-Content (Join-Path $PSScriptRoot '../motores/supermium.txt
 $configs = @(
     @{ Nome = 'Firefox ESR 115 padrão'; Motor = 'firefox'; Prefs = $prefsNeutras }
     @{ Nome = 'Firefox ESR 115 enxuto'; Motor = 'firefox'; Prefs = $prefsNeutras + $prefsEnxutas }
-    @{ Nome = 'r3dfox padrão'; Motor = 'r3dfox'; Prefs = $prefsNeutras }
-    @{ Nome = 'r3dfox enxuto'; Motor = 'r3dfox'; Prefs = $prefsNeutras + $prefsEnxutas }
     @{ Nome = 'Supermium 32 padrão'; Motor = 'supermium'; Flags = $flagsNeutras }
     @{ Nome = 'Supermium 32 enxuto, --in-process-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--in-process-gpu' }
     @{ Nome = 'Supermium 32 enxuto, --disable-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--disable-gpu' }

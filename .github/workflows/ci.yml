@@ -43,7 +43,7 @@ jobs:
     needs: testes
     strategy:
       fail-fast: false
-      matrix: { motor: [supermium, r3dfox] }
+      matrix: { motor: [supermium, firefox] }
     runs-on: windows-latest
     timeout-minutes: 12
     steps:

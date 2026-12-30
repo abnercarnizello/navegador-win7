@@ -1,3 +1,47 @@
 # navegador-win7
 
-Navegador enxuto para um PC com Windows 7 e pouca memória. Em construção.
+Navegador enxuto para um PC com Windows 7 e 2 GB de RAM, feito para abrir poucos destinos fixos: um sistema web e geradores de laudo em HTML guardados no próprio PC.
+
+Uma barra em Rust (2,4 MB de memória) fica no topo da tela com um botão por destino. O que desenha as páginas é um motor pronto, o [Supermium](https://github.com/win32ss/supermium), um Chromium atual mantido para o Windows 7. O motor não vem no pacote: baixa-se da página oficial dele.
+
+## O que ele faz
+
+- **Um botão por destino**, cada um numa janela sem abas nem barra de endereço.
+- **Copiar com formatação:** quando a página copia HTML, a barra acrescenta RTF. Negrito e título centralizado chegam também a editores que só aceitam texto rico.
+- **Laudo em RTF direto na área de transferência:** arquivos `LaudoMicromed_*.rtf` baixados pela página vão para a área e saem da pasta Downloads.
+- **Menos memória:** um processo por site, sem extensões, sincronização nem serviços de fundo, e impressão pela caixa do Windows.
+- **Limpeza ao sair:** apaga o cache; com `apagar_tudo_ao_sair = sim`, apaga também login e rascunhos.
+- **Privacidade:** senhas e textos digitados não são guardados, salvo se o `navegador.ini` disser que sim. A barra não usa a rede.
+
+## Instalar
+
+O pacote está em [Releases](https://github.com/abnercarnizello/navegador-win7/releases). O passo a passo está no [LEIA-ME](pacote/LEIA-ME.txt) que vem dentro dele.
+
+## Segurança
+
+- O Windows 7 não recebe correções da Microsoft desde 2020 (2023 com suporte pago). Nenhum navegador resolve isso.
+- O sandbox do motor fica ligado. As correções chegam pelo Supermium, que depende de poucas pessoas: atualize a pasta `motor` a cada versão nova.
+- Não há bloqueio de sites. Sem barra de endereço, só se sai dos destinos por um link da própria página.
+
+## Medição
+
+MEDICAO
+
+## Desenvolver
+
+Precisa do Rust nightly (o alvo do Windows 7 compila a própria `std`) e do MinGW de 32 bits.
+
+```
+rustup toolchain install nightly --component rust-src
+sudo apt install gcc-mingw-w64-i686
+cargo +nightly test
+cargo +nightly build --release --target i686-win7-windows-gnu -Zbuild-std=std,panic_abort
+python3 ferramentas/confere_win7.py target/i686-win7-windows-gnu/release/navegador.exe
+```
+
+- `src/barra.rs`: a barra (AppBar do Windows). `src/janelas.rs`: processos e janelas do motor. `src/motor.rs`: perfil e abertura do motor. `src/area.rs` e `src/rtf.rs`: área de transferência e conversão de HTML para RTF. `src/app.rs`: junta tudo.
+- `ferramentas/confere_win7.py`: reprova o exe que importa função posterior ao Windows 7 SP1, usa AVX ou sai sem ASLR e DEP. A lista de funções vem dos metadados oficiais da Microsoft.
+- `ferramentas/fumaca.ps1`: teste de ponta a ponta num Windows com área de trabalho, a cada push, com o motor de verdade. Os prints ficam no ramo `prints`.
+- O Firefox ESR 115 também serve de motor (basta pôr a pasta dele em `motor`), mas não entende parte do CSS de sites atuais, e a Mozilla só promete correções no Windows 7 até março de 2027.
+
+Licença MIT, para o código deste repositório. O motor tem licença própria.
