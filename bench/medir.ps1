@@ -82,6 +82,7 @@ function Stop-Motor([string]$pasta) {
 }
 
 function Get-Tipo([string]$linha) {
+    if ($linha -match '--utility-sub-type=[\w.]*?(\w+)(?=\s|$)') { return $Matches[1] }
     if ($linha -match '--type=([\w-]+)') { return $Matches[1] }
     if ($linha -match '-contentproc\b.*\s(\w+)\s*$') { return $Matches[1] }
     'principal'
@@ -124,7 +125,8 @@ function Wait-Ate([scriptblock]$condicao, [int]$segundos, [string]$oque) {
 function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
     $pasta = $motor.Pasta
     if (Get-ProcessosDe $pasta) { throw 'sobrou processo da execução anterior' }
-    $perfil = Join-Path $base "perfil-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    # Na pasta temporária do usuário, como numa instalação comum: em D:\a\_temp o serviço de rede do Supermium não subiu.
+    $perfil = Join-Path ([IO.Path]::GetTempPath()) "perfil-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     $null = New-Item -ItemType Directory $perfil
     if ($motor.Nome -ne 'supermium') {
         $config.Prefs | Set-Content (Join-Path $perfil 'user.js') -Encoding utf8NoBOM
