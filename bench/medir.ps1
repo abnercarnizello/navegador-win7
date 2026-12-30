@@ -52,7 +52,8 @@ public static class Janelas {
             if (!Programa(pid).StartsWith(pasta, StringComparison.OrdinalIgnoreCase)) return true;
             var titulo = new StringBuilder(512);
             GetWindowTextW(h, titulo, 512);
-            if (titulo.Length > 0) achados.Add(titulo.ToString());
+            // O balão de tradução é uma janela à parte, não uma página.
+            if (titulo.Length > 0 && titulo.ToString() != "Translate this page?") achados.Add(titulo.ToString());
             return true;
         }, IntPtr.Zero);
         return achados.ToArray();
@@ -146,7 +147,7 @@ $prefsNeutras = @(
     'user_pref("browser.shell.checkDefaultBrowser", false);'
     'user_pref("browser.startup.homepage_override.mstone", "ignore");'
     'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);')
-$flagsNeutras = @('--no-first-run', '--no-default-browser-check', '--disable-features=Translate')  # o balão de tradução contaria como janela
+$flagsNeutras = @('--no-first-run', '--no-default-browser-check')
 $prefsEnxutas = Get-Content (Join-Path $PSScriptRoot '../motores/firefox.js')
 $flagsEnxutas = @(Get-Content (Join-Path $PSScriptRoot '../motores/supermium.txt') | Where-Object { $_ -match '^--' })
 
@@ -154,6 +155,7 @@ $configs = @(
     @{ Nome = 'Firefox ESR 115 padrão'; Motor = 'firefox'; Prefs = $prefsNeutras }
     @{ Nome = 'Firefox ESR 115 enxuto'; Motor = 'firefox'; Prefs = $prefsNeutras + $prefsEnxutas }
     @{ Nome = 'Supermium 32 padrão'; Motor = 'supermium'; Flags = $flagsNeutras }
+    @{ Nome = 'Supermium 32 enxuto, como a barra abre'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas }
     @{ Nome = 'Supermium 32 enxuto, --in-process-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--in-process-gpu' }
     @{ Nome = 'Supermium 32 enxuto, --disable-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--disable-gpu' }
 ) | Where-Object { $_.Motor -in $Motor }
