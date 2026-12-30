@@ -50,8 +50,9 @@ function Medir([string]$nome, [string]$exe, [string]$extra) {
 
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 $linhas = @("Memoria com o sistema e um laudo abertos, em $(Get-Date -Format 'dd/MM/yyyy HH:mm'). Livre antes: $(LivreMB) MB")
-$linhas += Medir 'Supermium 64, novo ajuste' (Achar 'motor64') $flags
-$linhas += Medir 'Supermium 32, novo ajuste' (Achar 'motor') $flags
+$motor64 = Achar 'motor64'
+if ($motor64) { $linhas += Medir 'Supermium 64 bits' $motor64 $flags }
+else { $linhas += Medir 'Supermium da pasta motor' (Achar 'motor') $flags }
 $linhas += Medir 'Edge deste PC' $edge ''
 $linhas | Set-Content (Join-Path $aqui 'memoria.txt') -Encoding UTF8
 Write-Host ''

@@ -102,7 +102,8 @@ fn montar(teste: bool) -> Result<Navegador, String> {
     registro::etapa("procurando o motor");
     let pasta_motor = base.join(&cfg.motor);
     let motor = motor::achar(&[base.join("motor64"), pasta_motor.clone()], janelas::windows64()).ok_or_else(|| {
-        format!("Falta o motor em {}.\n\nExtraia ali o pacote do motor, como diz o LEIA-ME, e abra de novo.", pasta_motor.display())
+        let falta = if janelas::windows64() { base.join("motor64") } else { pasta_motor };
+        format!("Falta o motor em {}.\n\nExtraia ali o pacote do motor, como diz o LEIA-ME, e abra de novo.", falta.display())
     })?;
 
     registro::anotar(&format!("motor: {:?} de {} bits", motor.tipo, motor.bits));

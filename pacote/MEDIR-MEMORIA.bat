@@ -4,7 +4,7 @@ title Navegador: memoria
 cd /d "%~dp0"
 mode con cols=100 lines=30 >nul 2>&1
 echo.
-echo   Medindo. Leva uns 4 minutos: janelas vao abrir e fechar sozinhas, nao mexa nelas.
+echo   Medindo. Leva uns 3 minutos: janelas vao abrir e fechar sozinhas, nao mexa nelas.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0medir-memoria.ps1"
 echo.

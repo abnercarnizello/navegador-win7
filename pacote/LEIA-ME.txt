@@ -20,7 +20,7 @@ Navegador2.exe é o mesmo programa montado de outro jeito: se só ele abrir, use
 MEMÓRIA
 - O motor de 32 bits pode passar de 1 GB num Windows de 64 bits, porque cada processo guarda uma cópia dele.
   Com motor64 no lugar, o programa usa esse sozinho, e a pasta motor pode ser apagada.
-- MEDIR-MEMORIA.bat compara neste PC os motores instalados e o Edge. Leva uns 4 minutos.
+- MEDIR-MEMORIA.bat compara neste PC o motor instalado e o Edge. Leva uns 3 minutos.
 
 USAR
 - A barra fica no topo da tela, com um botão por destino. O primeiro abre sozinho.

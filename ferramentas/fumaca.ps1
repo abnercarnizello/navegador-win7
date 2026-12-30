@@ -143,9 +143,10 @@ try {
     $m.detalhe | Group-Object { $_.tipo } | ForEach-Object {
         $passos.Add("medida    $($_.Count)x $($_.Name): $([math]::Round(($_.Group | ForEach-Object { $_.ws_privado_mb } | Measure-Object -Sum).Sum)) MB") }
     $passos | Where-Object { $_ -like 'medida*' } | Write-Host
-    # Porta aberta para a rede faz o Firewall do Windows perguntar na primeira vez.
+    # Serviço à escuta na rede (como a busca de TVs, na 5353) faz o Firewall do Windows perguntar na primeira vez.
+    # As portas altas são só a volta das consultas de nome e de página.
     $pids = @(Get-ProcessosDe $raiz | ForEach-Object { $_.ProcessId })
-    $portas = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -in $pids -and $_.LocalAddress -notin '127.0.0.1', '::1' } |
+    $portas = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -in $pids -and $_.LocalPort -lt 49152 -and $_.LocalAddress -notin '127.0.0.1', '::1' } |
         ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" })
     Conferir 'o motor não abre porta para a rede' (-not $portas) ($portas -join ', ')
     $casca = Get-Process -Id $p.Id

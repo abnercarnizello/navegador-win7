@@ -38,7 +38,7 @@ Duas janelas abertas, uma agenda com 600 linhas e um gerador de laudo, depois de
 
 **Num Windows 7 real, com 2 GB, o motor de 32 bits gastou cerca de 1,2 GB** só na tela de login do sistema, longe dos 130 MB medidos aqui. A coluna da direita reproduz isso. A `chrome.dll` tem 232 MB e, quando o Windows não consegue pôr todos os processos usando o mesmo endereço, cada um corrige e guarda a sua cópia: 206 MB das páginas da versão de 32 bits mudam, contra 21 MB na de 64. O que ocupa o endereço naquele PC (antivírus, módulo de banco) não foi confirmado.
 
-Por isso a barra prefere o motor de 64 bits, em `motor64`, e junta processos. As páginas continuam isoladas, no sandbox. `ferramentas/forca_realocacao.py` cria a situação ruim para medir, e `MEDIR-MEMORIA.bat`, no pacote, compara os motores e o Edge no próprio PC.
+Por isso a barra prefere o motor de 64 bits, em `motor64`, e junta processos. As páginas continuam isoladas, no sandbox. `ferramentas/forca_realocacao.py` cria a situação ruim para medir, e `MEDIR-MEMORIA.bat`, no pacote, compara o motor instalado e o Edge no próprio PC.
 
 ## Desenvolver
 
