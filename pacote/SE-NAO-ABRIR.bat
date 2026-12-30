@@ -11,7 +11,7 @@ echo.
 >"%R%" echo Navegador @VERSAO@, teste em %date% %time:~0,5%
 ver | find "." >>"%R%"
 if exist "%~dp0motor\chrome.exe" (>>"%R%" echo Motor: chrome.exe na pasta motor) else >>"%R%" echo Motor: sem chrome.exe direto na pasta motor
-wmic /namespace:\\root\SecurityCenter2 path AntiVirusProduct get displayName /value 2>nul | find "=" >>"%R%"
+powershell -NoProfile -Command "Get-WmiObject -Namespace root\SecurityCenter2 -Class AntiVirusProduct -ErrorAction SilentlyContinue | ForEach-Object { 'Antivirus: ' + $_.displayName }" >>"%R%" 2>nul
 tasklist /fi "imagename eq Navegador.exe" 2>nul | find /i "Navegador.exe" >nul && >>"%R%" echo Havia uma copia presa do Navegador.exe
 taskkill /f /im Navegador.exe >nul 2>&1
 taskkill /f /im Navegador2.exe >nul 2>&1

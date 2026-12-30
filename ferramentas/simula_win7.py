@@ -27,7 +27,7 @@ def troca(m):
     return m[0]
 
 
-# Letra minúscula ou api-ms: nomes de função e de DLL, terminados em zero.
+# Nomes de função e de conjunto de APIs, terminados em zero.
 saida = re.sub(rb"(?:[A-Z][A-Za-z0-9]{5,60}|api-ms-win-[a-z0-9-]+)(?=\0)", troca, dados)
 assert len(saida) == len(dados)
 Path(sys.argv[2]).write_bytes(saida)
