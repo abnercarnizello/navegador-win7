@@ -24,7 +24,8 @@ DLLS_WIN7.discard("winspool.dll")
 
 # Os metadados da Microsoft não cobrem a msvcrt.dll. Isto é o C clássico, presente desde o XP.
 MSVCRT = set("""
-    __getmainargs __initenv __lconv_init __p__acmdln __p__commode __p__fmode __set_app_type
+    __getmainargs __initenv __lconv_init __p___initenv __p__acmdln __p__commode __p__fmode __p__iob
+    __set_app_type
     __setusermatherr _acmdln _amsg_exit _cexit _commode _controlfp _errno _exit _fmode _fpreset
     _initterm _iob _lock _onexit _unlock abort atexit atoi calloc exit fflush floor fprintf fputc free
     fwrite getenv localeconv malloc memchr memcmp memcpy memmove memset pow printf puts qsort raise
