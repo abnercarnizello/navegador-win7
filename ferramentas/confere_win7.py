@@ -37,12 +37,16 @@ MSVCRT = set("""
 ANTIGAS = {tuple(x.split("!")) for x in """
     kernel32.dll!GetConsoleMode kernel32.dll!WriteConsoleW kernel32.dll!GetStdHandle
     kernel32.dll!GetCurrentDirectoryW kernel32.dll!GetStartupInfoA kernel32.dll!GetStartupInfoW
+    kernel32.dll!EncodePointer kernel32.dll!DecodePointer kernel32.dll!SetStdHandle
+    kernel32.dll!GetConsoleOutputCP ntdll.dll!RtlGetVersion
     ntdll.dll!NtWriteFile ntdll.dll!NtReadFile ntdll.dll!NtClose
     ntdll.dll!RtlNtStatusToDosError""".split()}
 
 # Mnemônicos com "v" que não são AVX: verificação de segmento e virtualização.
 NAO_AVX = set("""verr verw vmcall vmclear vmfunc vmlaunch vmload vmmcall vmptrld vmptrst vmread
     vmresume vmrun vmsave vmwrite vmxoff vmxon""".split())
+
+AVX_DA_CRT = {"vpxor", "vpcmpeqw", "vpcmpeqb", "vpmovmskb", "vzeroupper"}
 
 
 class PE:
@@ -57,6 +61,7 @@ class PE:
         self.caracteristicas = self.u16(pe + 22)
         opc = pe + 24
         self.pe64 = self.u16(opc) == 0x20B
+        self.ligador = dados[opc + 2]  # 14: link.exe da Microsoft; 2: ld do binutils
         self.base = struct.unpack_from("<Q", dados, opc + 24)[0] if self.pe64 else self.u32(opc + 28)
         self.versao_so = struct.unpack_from("<HH", dados, opc + 40)
         self.versao_subsistema = struct.unpack_from("<HH", dados, opc + 48)
@@ -189,13 +194,13 @@ def confere_realocacoes(pe):
             "use um binutils mais novo"] if fora else []
 
 
-def confere_avx(arquivo):
+def confere_avx(arquivo, da_microsoft):
     objdump = os.environ.get("OBJDUMP") or shutil.which("i686-w64-mingw32-objdump") or shutil.which("objdump")
     if not objdump:
         return ["objdump não encontrado: não deu para procurar AVX"]
     r = subprocess.run([objdump, "-d", "--no-show-raw-insn", str(arquivo)],
                        capture_output=True, text=True, errors="replace")
-    achadas, total = {}, 0
+    achadas, total, vezes = {}, 0, 0
     for linha in r.stdout.splitlines():
         m = re.match(r"\s*([0-9a-f]+):\s+(\S+)(.*)", linha)
         if not m:
@@ -204,8 +209,13 @@ def confere_avx(arquivo):
         endereco, instrucao, resto = m.groups()
         if (instrucao[0] == "v" and instrucao not in NAO_AVX) or re.search(r"%[yz]mm", resto):
             achadas.setdefault(instrucao, endereco)
+            vezes += 1
     if r.returncode or not total:
         return [f"objdump não leu o código: {r.stderr.strip()[:200]}"]
+    # A CRT estática da Microsoft traz uma busca de texto em AVX2, chamada só depois de consultar o processador.
+    if da_microsoft and vezes <= 24 and set(achadas) <= AVX_DA_CRT:
+        print(f"AVISO  {vezes} instruções AVX da CRT da Microsoft, usadas só se o processador tiver")
+        return []
     return [f"instrução AVX {i}, a primeira em 0x{e}" for i, e in sorted(achadas.items())]
 
 
@@ -219,7 +229,7 @@ def main():
         erros, avisos, n = confere_importacoes(pe)
     except (OSError, ValueError, struct.error) as e:
         sys.exit(f"ERRO   {arquivo}: {e}")
-    erros += confere_cabecalho(pe) + confere_realocacoes(pe) + confere_avx(arquivo.resolve())
+    erros += confere_cabecalho(pe) + confere_realocacoes(pe) + confere_avx(arquivo.resolve(), pe.ligador >= 14)
     for a in avisos:
         print("AVISO ", a)
     for e in erros:
