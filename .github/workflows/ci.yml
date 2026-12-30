@@ -1,0 +1,12 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request: {}
+  workflow_dispatch: {}
+permissions: { contents: read }
+jobs:
+  ola:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - run: (Get-CimInstance Win32_OperatingSystem).Caption

@@ -1,0 +1,5 @@
+/target
+/dist
+/motor
+/laudos/*.html
+!/laudos/exemplo.html
