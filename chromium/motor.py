@@ -534,6 +534,7 @@ def empacotar(_):
     if ms:
         aviso(f"fora do pacote, por serem da Microsoft: {', '.join(ms)}")
         ha = [n for n in ha if n not in ms]
+    ha = [n for n in ha if (SAIDA / n).stat().st_size]   # vazio: a d3dcompiler_47.dll de linux.py
     alvo = BASE / "motor-win64.zip"
     with zipfile.ZipFile(alvo, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for n in ha:
