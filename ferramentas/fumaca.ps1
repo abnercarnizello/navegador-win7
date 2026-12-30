@@ -83,6 +83,7 @@ $relogio = [Diagnostics.Stopwatch]::StartNew()
 $p = Start-Process (Join-Path $base 'Navegador.exe') -PassThru
 try {
     Conferir 'a barra abre' (Esperar { [W]::FindWindowW('NavegadorWin7Barra', [NullString]::Value) -ne [IntPtr]::Zero } 15) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s"
+    if ($p.HasExited) { throw "o navegador saiu com o código 0x$('{0:X8}' -f $p.ExitCode)" }
     $barra = [W]::FindWindowW('NavegadorWin7Barra', [NullString]::Value)
     $rb = [W+R]::new(); $null = [W]::GetWindowRect($barra, [ref]$rb)
     Conferir 'a agenda abre sozinha' (Esperar { [W]::Janelas() -match 'Agenda pronta' } 45) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s; janelas: $([W]::Janelas() -join ' | ')"

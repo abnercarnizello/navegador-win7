@@ -25,7 +25,18 @@ O pacote está na pasta [baixar](baixar). O passo a passo está no [LEIA-ME](pac
 
 ## Medição
 
-MEDICAO
+Duas janelas abertas, uma agenda com 600 linhas e um gerador de laudo, depois de 45 s. Medido num Windows Server 2025 com 16 GB: serve para comparar as opções entre si, não para prever os números de um Windows 7 com 2 GB.
+
+| Motor (32 bits) | Processos | Memória privada | Na RAM |
+|---|---:|---:|---:|
+| Supermium 150 R4, como a barra abre | 7 | 209 MB | 130 MB |
+| Supermium 150 R4, padrão | 8 a 9 | 233 MB | 142 MB |
+| Firefox ESR 115.47, com as preferências daqui | 7 | 588 MB | 346 MB |
+| Firefox ESR 115.47, padrão | 12 a 13 | 752 MB | 385 MB |
+
+Ou seja: quem economiza é o motor. A barra tira uns 10% do Supermium puro; o que ela acrescenta é a cópia formatada, os botões e a limpeza.
+
+Sem aceleração de vídeo (`--disable-gpu`) o Supermium fica em 115 MB na RAM, mas passa o desenho para o processador. Num PC lento isso tende a pesar mais do que os 15 MB, então ficou de fora.
 
 ## Desenvolver
 
