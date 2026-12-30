@@ -84,9 +84,10 @@ $p = Start-Process (Join-Path $base 'Navegador.exe') -PassThru
 try {
     Conferir 'a barra abre' (Esperar { [W]::FindWindowW('NavegadorWin7Barra', [NullString]::Value) -ne [IntPtr]::Zero } 15) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s"
     if ($p.HasExited) {
-        Start-Sleep 5   # o Windows leva um instante para registrar a falha
-        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue |
-            Where-Object Message -match 'Navegador' | ForEach-Object { Write-Host $_.Message }
+        $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x86\cdb.exe"
+        if (Test-Path $cdb) {   # repete sob o depurador e mostra onde caiu
+            & $cdb -g -G -c '.lastevent;r;dd @esp-40 L40;dd fs:[2c] L1;dd poi(fs:[2c]) L8;lm;!teb;u @eip-20 L14;.kill;q' (Join-Path $base 'Navegador.exe') | Select-Object -Last 120 | Out-Host
+        }
         throw "o navegador saiu com o código 0x$('{0:X8}' -f $p.ExitCode)"
     }
     $barra = [W]::FindWindowW('NavegadorWin7Barra', [NullString]::Value)
