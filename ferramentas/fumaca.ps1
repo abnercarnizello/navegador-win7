@@ -81,8 +81,8 @@ $servidor = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @('
 $relogio = [Diagnostics.Stopwatch]::StartNew()
 $p = Start-Process (Join-Path $base 'Navegador.exe') -PassThru
 try {
-    Conferir 'a barra abre' (Esperar { [W]::FindWindowW('NavegadorWin7Barra', $null) -ne [IntPtr]::Zero } 15) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s"
-    $barra = [W]::FindWindowW('NavegadorWin7Barra', $null)
+    Conferir 'a barra abre' (Esperar { [W]::FindWindowW('NavegadorWin7Barra', [NullString]::Value) -ne [IntPtr]::Zero } 15) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s"
+    $barra = [W]::FindWindowW('NavegadorWin7Barra', [NullString]::Value)
     $rb = [W+R]::new(); $null = [W]::GetWindowRect($barra, [ref]$rb)
     Conferir 'a agenda abre sozinha' (Esperar { [W]::Janelas() -match 'Agenda pronta' } 45) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s; janelas: $([W]::Janelas() -join ' | ')"
     Start-Sleep 2; Foto '1-agenda'

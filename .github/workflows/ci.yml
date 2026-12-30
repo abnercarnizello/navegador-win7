@@ -67,3 +67,23 @@ jobs:
         with:
           name: fumaca-${{ matrix.motor }}
           path: fumaca
+
+  # Prints do teste num ramo à parte, para ver a tela sem baixar artefato. Só páginas sintéticas.
+  prints:
+    needs: windows
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fumaca-*
+          path: prints
+      - run: |
+          cd prints
+          git init -q -b prints
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Prints de ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" prints
