@@ -200,7 +200,9 @@ $servidor = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
     '-m', 'http.server', $porta, '--bind', '127.0.0.1', '--directory', "`"$PSScriptRoot`"")
 $resultados = [ordered]@{}
 try {
-    $null = Invoke-WebRequest $paginas[0].Url -MaximumRetryCount 10 -RetryIntervalSec 1
+    foreach ($i in 1..30) {
+        try { $null = Invoke-WebRequest $paginas[0].Url; break } catch { if ($i -eq 30) { throw }; Start-Sleep 1 }
+    }
 
     # Aquecimento, fora dos números: sem ele a primeira configuração de cada motor pagaria o disco frio.
     foreach ($nome in $Motor) {

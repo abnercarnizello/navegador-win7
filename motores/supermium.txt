@@ -1,9 +1,15 @@
 # Flags do Supermium, uma por linha. O medir.ps1 mede com estas mesmas.
-# Sandbox ligado: nada de --no-sandbox nem --single-process.
+# Sandbox das páginas ligado: nada de --no-sandbox nem --single-process.
 --no-first-run
 --no-default-browser-check
 --renderer-process-limit=1
 --process-per-site
+# GPU e rede dentro do processo principal: num Windows 7 cada processo a mais pode custar uma cópia do motor.
+--in-process-gpu
+--enable-features=NetworkServiceInProcess2
+# Sem busca de TVs na rede (faz o Firewall perguntar), tradução nem página de reserva.
+--disable-features=MediaRouter,DialMediaRouteProvider,Translate,OptimizationHints,SpareRendererForSitePerProcess
+--disable-breakpad
 --disable-extensions
 --disable-background-networking
 --disable-sync

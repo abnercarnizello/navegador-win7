@@ -9,7 +9,7 @@ Uma barra em Rust (2,4 MB de memória) fica no topo da tela com um botão por de
 - **Um botão por destino**, cada um numa janela sem abas nem barra de endereço.
 - **Copiar com formatação:** quando a página copia HTML, a barra acrescenta RTF. Negrito e título centralizado chegam também a editores que só aceitam texto rico.
 - **Laudo em RTF direto na área de transferência:** arquivos `LaudoMicromed_*.rtf` baixados pela página vão para a área e saem da pasta Downloads.
-- **Menos memória:** um processo por site, sem extensões, sincronização nem serviços de fundo, e impressão pela caixa do Windows.
+- **Menos memória:** motor de 64 bits quando o Windows também é, um processo por site, GPU e rede no processo principal, sem extensões, sincronização nem serviços de fundo, e impressão pela caixa do Windows.
 - **Limpeza ao sair:** apaga o cache; com `apagar_tudo_ao_sair = sim`, apaga também login e rascunhos.
 - **Privacidade:** senhas e textos digitados não são guardados, salvo se o `navegador.ini` disser que sim. A barra não usa a rede.
 
@@ -22,23 +22,23 @@ Vão dois programas do mesmo código: `Navegador.exe`, ligado pelo MinGW, e `Nav
 ## Segurança
 
 - O Windows 7 não recebe correções da Microsoft desde 2020 (2023 com suporte pago). Nenhum navegador resolve isso.
-- O sandbox do motor fica ligado. As correções chegam pelo Supermium, que depende de poucas pessoas: atualize a pasta `motor` a cada versão nova.
+- O sandbox do motor fica ligado. As correções chegam pelo Supermium, que depende de poucas pessoas: atualize a pasta `motor64` a cada versão nova.
 - Não há bloqueio de sites. Sem barra de endereço, só se sai dos destinos por um link da própria página.
 
 ## Medição
 
-Duas janelas abertas, uma agenda com 600 linhas e um gerador de laudo, depois de 45 s. Medido num Windows Server 2025 com 16 GB: serve para comparar as opções entre si, não para prever os números de um Windows 7 com 2 GB.
+Duas janelas abertas, uma agenda com 600 linhas e um gerador de laudo, depois de 45 s. Memória na RAM, somando os processos do motor, num Windows Server 2025.
 
-| Motor (32 bits) | Processos | Memória privada | Na RAM |
-|---|---:|---:|---:|
-| Supermium 150 R4, como a barra abre | 7 | 209 MB | 130 MB |
-| Supermium 150 R4, padrão | 8 a 9 | 233 MB | 142 MB |
-| Firefox ESR 115.47, com as preferências daqui | 7 | 588 MB | 346 MB |
-| Firefox ESR 115.47, padrão | 12 a 13 | 752 MB | 385 MB |
+| Motor | DLL dividida entre os processos | DLL repetida em cada processo |
+|---|---:|---:|
+| Supermium 150 R4 de 32 bits | 130 MB | **1326 MB** |
+| Supermium 150 R4 de 64 bits | 162 MB | 301 MB |
+| Supermium 150 R4 de 64 bits, com GPU e rede no processo principal (como a barra abre) | não medido | 252 MB |
+| Firefox ESR 115.47 de 32 bits, com as preferências daqui | 372 MB | não medido |
 
-Ou seja: quem economiza é o motor. A barra tira uns 10% do Supermium puro; o que ela acrescenta é a cópia formatada, os botões e a limpeza.
+**Num Windows 7 real, com 2 GB, o motor de 32 bits gastou cerca de 1,2 GB** só na tela de login do sistema, longe dos 130 MB medidos aqui. A coluna da direita reproduz isso. A `chrome.dll` tem 232 MB e, quando o Windows não consegue pôr todos os processos usando o mesmo endereço, cada um corrige e guarda a sua cópia: 206 MB das páginas da versão de 32 bits mudam, contra 21 MB na de 64. O que ocupa o endereço naquele PC (antivírus, módulo de banco) não foi confirmado.
 
-Sem aceleração de vídeo (`--disable-gpu`) o Supermium fica em 115 MB na RAM, mas passa o desenho para o processador. Num PC lento isso tende a pesar mais do que os 15 MB, então ficou de fora.
+Por isso a barra prefere o motor de 64 bits, em `motor64`, e junta processos. As páginas continuam isoladas, no sandbox. `ferramentas/forca_realocacao.py` cria a situação ruim para medir, e `MEDIR-MEMORIA.bat`, no pacote, compara os motores e o Edge no próprio PC.
 
 ## Desenvolver
 

@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use serde_json::{json, Value};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::{fs, io};
@@ -15,6 +16,7 @@ pub enum Tipo {
 pub struct Motor {
     pub tipo: Tipo,
     pub exe: PathBuf,
+    pub bits: u8,
 }
 
 const NOMES: [(&str, Tipo); 2] = [
@@ -27,15 +29,20 @@ const PREFS: &str = include_str!("../motores/firefox.js");
 /// Esconde abas e barra de endereço: cada janela mostra só o site.
 const CHROME_CSS: &str = "#TabsToolbar, #nav-bar, #PersonalToolbar { visibility: collapse !important; }\n";
 
-/// Procura o motor na pasta e até dois níveis abaixo (os pacotes vêm com pastas próprias).
-pub fn achar(pasta: &Path) -> Option<Motor> {
-    let mut nivel = vec![pasta.to_path_buf()];
+/// Procura o motor nas pastas e até dois níveis abaixo (os pacotes vêm com pastas próprias).
+/// Num Windows de 64 bits prefere o motor de 64: nele os processos dividem o mesmo código na memória, enquanto o
+/// de 32, se o Windows não achar lugar fixo para a chrome.dll, guarda uns 200 MB repetidos em cada processo.
+pub fn achar(pastas: &[PathBuf], windows64: bool) -> Option<Motor> {
+    let mut nivel = pastas.to_vec();
+    let mut reserva = None;
     for _ in 0..3 {
         for p in &nivel {
             for (nome, tipo) in NOMES {
                 let exe = p.join(nome);
-                if exe.is_file() {
-                    return Some(Motor { tipo, exe });
+                match bits(&exe) {
+                    Some(64) if windows64 => return Some(Motor { tipo, exe, bits: 64 }),
+                    Some(32) if reserva.is_none() => reserva = Some(Motor { tipo, exe, bits: 32 }),
+                    _ => {}
                 }
             }
         }
@@ -47,7 +54,23 @@ pub fn achar(pasta: &Path) -> Option<Motor> {
             .map(|e| e.path())
             .collect();
     }
-    None
+    reserva
+}
+
+/// 32 ou 64, pelo cabeçalho do executável.
+fn bits(exe: &Path) -> Option<u8> {
+    let mut f = fs::File::open(exe).ok()?;
+    let mut inicio = [0; 0x40];
+    f.read_exact(&mut inicio).ok()?;
+    let pe = u32::from_le_bytes(inicio[0x3C..].try_into().ok()?);
+    f.seek(SeekFrom::Start(pe.into())).ok()?;
+    let mut cabecalho = [0; 6];
+    f.read_exact(&mut cabecalho).ok()?;
+    match (&cabecalho[..4], u16::from_le_bytes([cabecalho[4], cabecalho[5]])) {
+        (b"PE\0\0", 0x8664) => Some(64),
+        (b"PE\0\0", 0x14C) => Some(32),
+        _ => None,
+    }
 }
 
 impl Motor {
@@ -164,10 +187,26 @@ mod testes {
     #[test]
     fn acha_em_subpasta() {
         let base = std::env::temp_dir().join(format!("navegador-teste-{}", std::process::id()));
-        fs::create_dir_all(base.join("a/b")).unwrap();
-        assert!(achar(&base).is_none());
-        fs::write(base.join("a/b/chrome.exe"), b"").unwrap();
-        assert_eq!(achar(&base).unwrap().tipo, Tipo::Chromium);
+        let exe = |pasta: &str, maquina: u16| {
+            let mut d = vec![0u8; 0x40];
+            d[0x3C] = 0x40;
+            d.extend(b"PE\0\0");
+            d.extend(maquina.to_le_bytes());
+            fs::create_dir_all(base.join(pasta)).unwrap();
+            fs::write(base.join(pasta).join("chrome.exe"), d).unwrap();
+        };
+        let pastas = [base.join("motor64"), base.join("motor")];
+        let bits = |so64| achar(&pastas, so64).map(|m| m.bits);
+        assert_eq!(bits(true), None);
+        exe("motor", 0x14C);
+        assert_eq!(bits(true), Some(32));
+        // Mais fundo, mas de 64: ganha, desde que o Windows também seja.
+        exe("motor64/Supermium", 0x8664);
+        assert_eq!(bits(true), Some(64));
+        assert_eq!(bits(false), Some(32));
+        // Baixado pela metade: não conta.
+        fs::write(base.join("motor64/Supermium/chrome.exe"), b"MZ").unwrap();
+        assert_eq!(bits(true), Some(32));
         fs::remove_dir_all(&base).unwrap();
     }
 }

@@ -3,9 +3,13 @@ rem Reserva: abre o sistema e os geradores de laudo direto no motor, com o mesmo
 setlocal enableextensions
 cd /d "%~dp0"
 set "MOTOR="
+rem Num Windows de 64 bits, o motor de 64 gasta menos.
+if not "%PROCESSOR_ARCHITECTURE%%PROCESSOR_ARCHITEW6432%"=="x86" if exist "%~dp0motor64" (
+  for /r "%~dp0motor64" %%F in (chrome.exe) do if not defined MOTOR if exist "%%F" set "MOTOR=%%F"
+)
 for /r "%~dp0motor" %%F in (chrome.exe) do if not defined MOTOR if exist "%%F" set "MOTOR=%%F"
 if not defined MOTOR (
-  echo Falta o chrome.exe na pasta motor. Veja o passo 3 do LEIA-ME.
+  echo Falta o chrome.exe na pasta motor64 ou motor. Veja o LEIA-ME.
   pause
   exit /b 1
 )

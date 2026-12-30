@@ -10,7 +10,9 @@ echo   Testando. Leva cerca de 1 minuto e uma barra pode piscar no topo da tela.
 echo.
 >"%R%" echo Navegador @VERSAO@, teste em %date% %time:~0,5%
 ver | find "." >>"%R%"
-if exist "%~dp0motor\chrome.exe" (>>"%R%" echo Motor: chrome.exe na pasta motor) else >>"%R%" echo Motor: sem chrome.exe direto na pasta motor
+for %%M in (motor64 motor) do (
+  dir /s /b "%~dp0%%M\chrome.exe" >nul 2>&1 && >>"%R%" echo Motor: chrome.exe na pasta %%M
+)
 powershell -NoProfile -Command "Get-WmiObject -Namespace root\SecurityCenter2 -Class AntiVirusProduct -ErrorAction SilentlyContinue | ForEach-Object { 'Antivirus: ' + $_.displayName }" >>"%R%" 2>nul
 tasklist /fi "imagename eq Navegador.exe" 2>nul | find /i "Navegador.exe" >nul && >>"%R%" echo Havia uma copia presa do Navegador.exe
 taskkill /f /im Navegador.exe >nul 2>&1

@@ -101,11 +101,11 @@ fn montar(teste: bool) -> Result<Navegador, String> {
     let cfg = config::ler(&texto);
     registro::etapa("procurando o motor");
     let pasta_motor = base.join(&cfg.motor);
-    let motor = motor::achar(&pasta_motor).ok_or_else(|| {
+    let motor = motor::achar(&[base.join("motor64"), pasta_motor.clone()], janelas::windows64()).ok_or_else(|| {
         format!("Falta o motor em {}.\n\nExtraia ali o pacote do motor, como diz o LEIA-ME, e abra de novo.", pasta_motor.display())
     })?;
 
-    registro::anotar(&format!("motor: {:?}", motor.tipo));
+    registro::anotar(&format!("motor: {:?} de {} bits", motor.tipo, motor.bits));
     registro::etapa("lendo a pasta dos laudos");
     let laudos = base.join(&cfg.laudos);
     let _ = fs::create_dir_all(&laudos);
@@ -130,12 +130,16 @@ fn montar(teste: bool) -> Result<Navegador, String> {
     }
 
     let itens = destinos.into_iter().map(|destino| Janela { destino, h: null_mut() }).collect();
+    let dica = (janelas::windows64() && motor.tipo == motor::Tipo::Chromium && motor.bits == 32).then(|| {
+        let texto = "Motor de 32 bits: o de 64 gasta bem menos memória (veja o LEIA-ME)".into();
+        (Aviso { texto, nivel: Nivel::Alerta }, Instant::now() + Duration::from_secs(60))
+    });
     registro::etapa("criando a barra");
     Ok(Navegador {
         cfg, motor, perfil, downloads, itens,
         fila: Vec::new(), abrindo: None, filho: None, comecou: teste, trocando: None, ligada: Instant::now(),
         vistas: HashSet::new(), ultima: null_mut(), inicio: SystemTime::now(),
-        tiques: 0, aviso: None, ram: janelas::memoria_fisica().0,
+        tiques: 0, aviso: dica, ram: janelas::memoria_fisica().0,
         area_vista: area::numero(), area_pendente: 0, area_nossa: None,
         laudos_feitos: HashSet::new(), laudo_tentativas: 0, apagar: Vec::new(), saindo: None, fim: false,
     })

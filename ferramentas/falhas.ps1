@@ -73,8 +73,8 @@ foreach ($nome in 'Navegador.exe', 'Navegador2.exe') {
     $t = Caixa $exe @() 20 "sem-motor-$nome"
     Conferir "$nome sem motor avisa" ($t -match 'Falta o motor') $t
 }
-Remove-Item (Join-Path $base 'motor') -Recurse
-$null = New-Item -ItemType Junction (Join-Path $base 'motor') -Target (Resolve-Path $Motor).Path
+Remove-Item (Join-Path $base 'motor64') -Recurse
+$null = New-Item -ItemType Junction (Join-Path $base 'motor64') -Target (Resolve-Path $Motor).Path
 foreach ($nome in 'Navegador.exe', 'Navegador2.exe') {
     $exe = Join-Path $base $nome
     $c = Rodar $exe @('--teste') 30; Conferir "$nome abre e sai no teste" ($c -eq '0x00000000') $c
@@ -111,6 +111,11 @@ try {
     Conferir 'ABRIR-SEM-BARRA abre o sistema e o laudo' ($j -match 'Agenda' -and $j -match 'Laudo') $j
     Foto 'sem-barra'
     Get-Process chrome -ErrorAction SilentlyContinue | Where-Object Path -like "*$(Split-Path $Motor -Leaf)*" | Stop-Process -Force
+
+    # Comparação de memória, no PowerShell do Windows.
+    & cmd /c "`"$(Join-Path $base 'MEDIR-MEMORIA.bat')`" < nul" | Write-Host
+    $m = Get-Content (Join-Path $base 'memoria.txt') -Encoding utf8
+    Conferir 'MEDIR-MEMORIA mede o motor e o Edge' (@($m -match '^(Supermium 64|Edge).* [1-9]\d* processos +[1-9]\d+ MB').Count -eq 2) ($m -join ' / ')
 
     # Teste guiado: primeiro com os dois bons, depois com um que o Windows não aceita e outro que sumiu.
     Remove-Item $registro

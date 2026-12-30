@@ -96,7 +96,7 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends wine wine32:i386 xvfb
-          cd dist/Navegador && touch motor/chrome.exe
+          cd dist/Navegador && cp Navegador.exe motor/chrome.exe
           export WINEDEBUG=-all WINEDLLOVERRIDES=mscoree,mshtml=
           xvfb-run -a sh -c '
             wineboot -i >/dev/null 2>&1; wine --version
@@ -111,12 +111,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { caso: supermium, motor: supermium, exe: dist/Navegador/Navegador.exe }
-          - { caso: microsoft, motor: supermium, exe: dist/Navegador/Navegador2.exe }
+          - { caso: supermium64, motor: supermium64, exe: dist/Navegador/Navegador.exe }
+          - { caso: supermium32, motor: supermium, exe: dist/Navegador/Navegador.exe }
+          - { caso: microsoft, motor: supermium64, exe: dist/Navegador/Navegador2.exe }
           - { caso: firefox, motor: firefox, exe: dist/Navegador/Navegador.exe }
           # O exe do zip que as pessoas baixam.
-          - { caso: pacote, motor: supermium, exe: publicado/Navegador/Navegador.exe }
-          - { caso: falhas, motor: supermium, exe: dist/Navegador/Navegador.exe }
+          - { caso: pacote, motor: supermium64, exe: publicado/Navegador/Navegador.exe }
+          - { caso: falhas, motor: supermium64, exe: dist/Navegador/Navegador.exe }
     runs-on: windows-latest
     timeout-minutes: 12
     steps:

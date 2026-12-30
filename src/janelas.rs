@@ -167,6 +167,12 @@ pub fn ativa() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
+/// Este programa é de 32 bits: num Windows de 64, roda sob o WOW64.
+pub fn windows64() -> bool {
+    let mut sim = 0;
+    unsafe { IsWow64Process(GetCurrentProcess(), &mut sim) != 0 && sim != 0 }
+}
+
 /// (livre, total) em bytes.
 pub fn memoria_fisica() -> (u64, u64) {
     unsafe {
