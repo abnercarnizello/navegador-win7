@@ -31,12 +31,15 @@ Duas janelas abertas, uma agenda com 600 linhas e um gerador de laudo, depois de
 
 | Motor | DLL dividida entre os processos | DLL repetida em cada processo |
 |---|---:|---:|
-| Supermium 150 R4 de 32 bits | 130 MB | **1326 MB** |
-| Supermium 150 R4 de 64 bits | 162 MB | 301 MB |
-| Supermium 150 R4 de 64 bits, com GPU e rede no processo principal (como a barra abre) | não medido | 252 MB |
+| Supermium 150 R4 de 32 bits, como a 0.1.1 abria | 130 MB | **1326 MB** |
+| Supermium 150 R4 de 64 bits, com os mesmos ajustes | 162 MB | 301 MB |
+| Supermium 150 R4 de 64 bits, com GPU e rede no processo principal: **como a barra abre agora** | 145 MB | 239 MB |
+| Chromium 109, da época do último Edge que roda no Windows 7 | 123 MB | não medido |
 | Firefox ESR 115.47 de 32 bits, com as preferências daqui | 372 MB | não medido |
 
-**Num Windows 7 real, com 2 GB, o motor de 32 bits gastou cerca de 1,2 GB** só na tela de login do sistema, longe dos 130 MB medidos aqui. A coluna da direita reproduz isso. A `chrome.dll` tem 232 MB e, quando o Windows não consegue pôr todos os processos usando o mesmo endereço, cada um corrige e guarda a sua cópia: 206 MB das páginas da versão de 32 bits mudam, contra 21 MB na de 64. O que ocupa o endereço naquele PC (antivírus, módulo de banco) não foi confirmado.
+**Num Windows 7 real, com 2 GB, o motor de 32 bits gastou cerca de 1,2 GB** só na tela de login do sistema, longe dos 130 MB medidos aqui. A coluna da direita reproduz isso. A `chrome.dll` tem 232 MB e, quando o Windows não consegue pôr todos os processos usando o mesmo endereço, cada um corrige e guarda a sua cópia: 206 MB das páginas da versão de 32 bits mudam, contra 21 MB na de 64. O que ocupa o endereço naquele PC não foi confirmado.
+
+O motor antigo ainda é um pouco mais leve, mas não recebe correções de segurança desde 2023.
 
 Por isso a barra prefere o motor de 64 bits, em `motor64`, e junta processos. As páginas continuam isoladas, no sandbox. `ferramentas/forca_realocacao.py` cria a situação ruim para medir, e `MEDIR-MEMORIA.bat`, no pacote, compara o motor instalado e o Edge no próprio PC.
 

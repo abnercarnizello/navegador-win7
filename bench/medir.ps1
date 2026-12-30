@@ -181,7 +181,6 @@ $configs = @(
     @{ Nome = 'Supermium 64 enxuto'; Motor = 'supermium64'; Flags = $flagsNeutras + $flagsEnxutas }
     @{ Nome = 'Supermium 64 enxuto, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas }
     @{ Nome = 'Supermium 64 enxuto, junto, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto }
-    @{ Nome = 'Supermium 64 enxuto, junto, PC fraco, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto + '--enable-low-end-device-mode' }
     @{ Nome = 'Supermium 64 enxuto, junto, sem GPU, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto + '--disable-gpu' }
     @{ Nome = 'Chromium 109 padrão'; Motor = 'chromium109'; Flags = $flagsNeutras }
     @{ Nome = 'Chromium 109 enxuto'; Motor = 'chromium109'; Flags = $flagsNeutras + $flagsEnxutas }
