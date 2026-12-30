@@ -2,7 +2,7 @@
 """Compila o mesmo motor num Linux de muitos núcleos (compilação cruzada, docs/win_cross.md do Chromium).
 
 linux.py fonte      baixa Chromium e ferramentas do Google e aplica os patches
-linux.py kit        baixa da Microsoft o CRT e o SDK (xwin; exige XWIN_ACCEPT_LICENSE=1) e liga ao Chromium
+linux.py kit        baixa da Microsoft o CRT e o SDK (xwin; exige XWIN_ACCEPT_LICENSE=true) e liga ao Chromium
 linux.py gn         gera o build
 linux.py ninja ALVOS...   compila
 
@@ -83,8 +83,8 @@ XWIN = ("https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.
 
 def kit():
     """O SDK fica numa pasta que não distingue maiúsculas (ciopfs, o mesmo recurso que o Chromium usa)."""
-    if os.environ.get("XWIN_ACCEPT_LICENSE") != "1":
-        m.erro("falta XWIN_ACCEPT_LICENSE=1: baixar o kit aceita a licença da Microsoft")
+    if os.environ.get("XWIN_ACCEPT_LICENSE") != "true":
+        m.erro("falta XWIN_ACCEPT_LICENSE=true: baixar o kit aceita a licença da Microsoft")
     tar = m.BASE / "xwin.tar.gz"
     dados = urllib.request.urlopen(XWIN[0], timeout=120).read()
     if hashlib.sha256(dados).hexdigest() != XWIN[1]:

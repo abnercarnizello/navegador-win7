@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila o motor num Linux com root e muitos núcleos (Google Colab). Uso: XWIN_ACCEPT_LICENSE=1 bash chromium/colab.sh
+# Compila o motor num Linux com root e muitos núcleos (Google Colab). Uso: XWIN_ACCEPT_LICENSE=true bash chromium/colab.sh
 # Cada etapa pronta deixa um marco; rodar de novo continua da que falhou.
 set -euo pipefail
 export MOTOR_BASE=${MOTOR_BASE:-/content/m} PYTHONUTF8=1 DEBIAN_FRONTEND=noninteractive
