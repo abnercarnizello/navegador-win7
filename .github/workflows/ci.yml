@@ -29,14 +29,15 @@ jobs:
           sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-i686
       - name: Testes
         run: cargo test --locked
-      - name: Build para Windows 7
-        run: cargo build --release --locked --target "$ALVO" -Zbuild-std=std,panic_abort
-      - name: Confere compatibilidade com o Windows 7
-        run: python3 ferramentas/confere_win7.py "target/$ALVO/release/navegador.exe"
+      # O pacote sai daqui, e não de um PC: o MinGW do Ubuntu 24.04 gera um exe que cai com ASLR.
+      - name: Pacote para Windows 7, com conferência
+        run: |
+          sh ferramentas/empacota.sh
+          mkdir dist && mv baixar dist/ && cp "target/$ALVO/release/navegador.exe" dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: navegador
-          path: target/i686-win7-windows-gnu/release/navegador.exe
+          path: dist
           if-no-files-found: error
 
   windows:
@@ -75,7 +76,7 @@ jobs:
           name: fumaca-${{ matrix.caso }}
           path: fumaca
 
-  # Prints do teste num ramo à parte, para ver a tela sem baixar artefato. Só páginas sintéticas.
+  # Prints do teste e pacote novo num ramo à parte, para pegar sem baixar artefato. Só páginas sintéticas.
   prints:
     needs: windows
     if: always() && github.event_name == 'push'
@@ -86,7 +87,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: fumaca-*
           path: prints
       - run: |
           cd prints

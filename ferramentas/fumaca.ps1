@@ -95,12 +95,12 @@ try {
     Conferir 'a agenda abre sozinha' (Esperar { [W]::Janelas() -match 'Agenda pronta' } 45) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s; janelas: $([W]::Janelas() -join ' | ')"
     Start-Sleep 2; Foto '1-agenda'
     $area = [W+R]::new(); $null = [W]::SystemParametersInfoW(0x30, 0, [ref]$area, 0)
-    Conferir 'a barra reserva o topo' ($rb.T -eq 0 -and $area.T -eq $rb.B) "barra $($rb.T)-$($rb.B), área útil a partir de $($area.T)"
+    Conferir 'a barra reserva o topo' ($rb.T -eq 0 -and $rb.B -gt 0 -and $area.T -eq $rb.B) "barra $($rb.T)-$($rb.B), área útil a partir de $($area.T)"
     $rj = [W+R]::new(); $null = [W]::GetWindowRect([W]::GetForegroundWindow(), [ref]$rj)
     Conferir 'a janela do motor fica abaixo da barra' ($rj.T -ge $rb.B - 12) "topo em $($rj.T)"
     # Um pixel do traço de destaque sob o primeiro botão: a barra sabe qual janela está ativa.
     $px = [Drawing.Bitmap]::new(1, 1); [Drawing.Graphics]::FromImage($px).CopyFromScreen($rb.L + 12, $rb.B - 2, 0, 0, $px.Size)
-    Conferir 'a barra marca o destino ativo' ($px.GetPixel(0, 0).R -lt 80) "$($px.GetPixel(0, 0))"
+    Conferir 'a barra marca o destino ativo' ($px.GetPixel(0, 0).R -lt 80 -and $px.GetPixel(0, 0).B -gt 80) "$($px.GetPixel(0, 0))"
 
     # Segundo botão: o primeiro destino ocupa o começo da barra; varre até a janela do laudo aparecer.
     $abriu = $false

@@ -1,11 +1,12 @@
 #!/bin/sh
 # Monta baixar/Navegador-win7-<versão>.zip: programa, configuração e LEIA-ME, sem o motor.
+# Quem roda é o CI; em casa precisa de binutils 2.45 ou mais novo (a conferência barra o antigo).
 set -eu
 cd "$(dirname "$0")/.."
 alvo=i686-win7-windows-gnu
 versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$PWD=. --remap-path-prefix=$HOME=~" \
-  cargo +nightly build --release --locked --target $alvo -Zbuild-std=std,panic_abort
+  cargo build --release --locked --target $alvo -Zbuild-std=std,panic_abort
 python3 ferramentas/confere_win7.py target/$alvo/release/navegador.exe
 t=$(mktemp -d); n=$t/Navegador
 mkdir -p "$n/motor" "$n/laudos" baixar

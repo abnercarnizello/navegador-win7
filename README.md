@@ -15,7 +15,7 @@ Uma barra em Rust (2,4 MB de memória) fica no topo da tela com um botão por de
 
 ## Instalar
 
-O pacote está na pasta [baixar](baixar). O passo a passo está no [LEIA-ME](pacote/LEIA-ME.txt) que vem dentro dele. `ferramentas/empacota.sh` refaz o zip, e o teste de ponta a ponta roda também com ele.
+O pacote está na pasta [baixar](baixar). O passo a passo está no [LEIA-ME](pacote/LEIA-ME.txt) que vem dentro dele. Quem monta o zip é o GitHub Actions, com `ferramentas/empacota.sh`, e o teste de ponta a ponta roda também com ele.
 
 ## Segurança
 
@@ -40,7 +40,7 @@ Sem aceleração de vídeo (`--disable-gpu`) o Supermium fica em 115 MB na RAM, 
 
 ## Desenvolver
 
-Precisa do Rust nightly (o alvo do Windows 7 compila a própria `std`) e do MinGW de 32 bits.
+Precisa do Rust nightly (o alvo do Windows 7 compila a própria `std`) e do MinGW de 32 bits com binutils 2.45 ou mais novo (o 2.41, do Ubuntu 24.04, gera um exe que cai ao abrir; `ferramentas/confere_win7.py` acusa).
 
 ```
 rustup toolchain install nightly --component rust-src

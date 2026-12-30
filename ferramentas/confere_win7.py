@@ -60,6 +60,7 @@ class PE:
         self.versao_so = struct.unpack_from("<HH", dados, opc + 40)
         self.versao_subsistema = struct.unpack_from("<HH", dados, opc + 48)
         self.dll_flags = self.u16(opc + 70)
+        self.tamanho = self.u32(opc + 56)
         tabela = opc + (112 if self.pe64 else 96)
         n_dirs = self.u32(tabela - 4)
         self.dirs = [struct.unpack_from("<II", dados, tabela + 8 * i) for i in range(n_dirs)]
@@ -110,6 +111,18 @@ class PE:
                 for nome in self.nomes(self.u32(p + 16) - desconto):
                     yield dll, nome
                 p += 32
+
+    def realocacoes(self):
+        """Endereços (RVA) dos ponteiros de 32 bits que o Windows ajusta ao carregar."""
+        rva, tamanho = self.dir(5)
+        p = fim = self.pos(rva) if tamanho else 0
+        fim += tamanho
+        while p < fim and (bloco := self.u32(p + 4)):
+            pagina = self.u32(p)
+            for q in range(p + 8, p + bloco, 2):
+                if self.u16(q) >> 12 == 3:
+                    yield pagina + (self.u16(q) & 0xFFF)
+            p += bloco
 
 
 def listas():
@@ -168,6 +181,13 @@ def confere_cabecalho(pe):
     return erros
 
 
+def confere_realocacoes(pe):
+    """O ld do binutils 2.41 realoca os deslocamentos de TLS (SECREL32): com ASLR o programa cai ao abrir."""
+    fora = [r for r in pe.realocacoes() if not pe.base <= pe.u32(pe.pos(r)) <= pe.base + pe.tamanho]
+    return [f"{len(fora)} realocações apontam para fora do programa, a primeira em {pe.base + fora[0]:#x}: "
+            "use um binutils mais novo"] if fora else []
+
+
 def confere_avx(arquivo):
     objdump = os.environ.get("OBJDUMP") or shutil.which("i686-w64-mingw32-objdump") or shutil.which("objdump")
     if not objdump:
@@ -198,7 +218,7 @@ def main():
         erros, avisos, n = confere_importacoes(pe)
     except (OSError, ValueError, struct.error) as e:
         sys.exit(f"ERRO   {arquivo}: {e}")
-    erros += confere_cabecalho(pe) + confere_avx(arquivo.resolve())
+    erros += confere_cabecalho(pe) + confere_realocacoes(pe) + confere_avx(arquivo.resolve())
     for a in avisos:
         print("AVISO ", a)
     for e in erros:
