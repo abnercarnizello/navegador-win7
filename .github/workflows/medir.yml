@@ -1,0 +1,32 @@
+name: medir
+on:
+  workflow_dispatch:
+  push:
+    paths: ['bench/**']
+permissions:
+  contents: read
+concurrency:
+  group: medir-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memoria:
+    strategy:
+      fail-fast: false
+      matrix: { motor: [firefox, r3dfox, supermium] }
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mede
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # só para o limite de consultas da API
+        run: ./bench/medir.ps1 -Motor ${{ matrix.motor }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: resultado-memoria-${{ matrix.motor }}
+          path: bench/resultado.json

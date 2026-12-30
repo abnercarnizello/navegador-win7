@@ -3,3 +3,5 @@
 /motor
 /laudos/*.html
 !/laudos/exemplo.html
+/bench/resultado.json
+/docs-contrato.md

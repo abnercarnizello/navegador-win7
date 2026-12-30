@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Agenda carregando</title>
+<!-- Página sintética do porte de um sistema de agenda: ~600 linhas, ~400 KB de JSON e ~300 KB de JS.
+     Tudo gerado aqui, sem rede e com dados fictícios. -->
+<style>
+  body { font: 13px/1.4 "Segoe UI", sans-serif; margin: 0; color: #222; }
+  header { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #bbb; padding: 8px 12px; }
+  input, select, button { font: inherit; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid #ddd; padding: 4px 8px; text-align: left; white-space: nowrap; }
+  .estado { display: inline-block; padding: 0 6px; background: #e6eee6; }
+</style>
+<header>
+  <input id="busca" placeholder="Buscar" aria-label="Buscar"> <span id="total"></span>
+</header>
+<table>
+  <thead><tr><th>Hora<th>Nome<th>Tipo<th>Estado<th>Contato<th>Observação<th></tr></thead>
+  <tbody id="linhas"></tbody>
+</table>
+<script>
+"use strict";
+let semente = 7;
+const sorteio = n => (semente = (semente * 48271) % 2147483647) % n;
+const palavras = "retorno exame avaliação encaixe primeira consulta revisão resultado preparo orientação".split(" ");
+const frase = n => Array.from({ length: n }, () => palavras[sorteio(palavras.length)]).join(" ");
+const tipos = ["Consulta", "Retorno", "Exame", "Encaixe"], estados = ["Marcado", "Confirmado", "Na recepção", "Atendido"];
+
+// O JSON passa por texto e volta, como viria de um servidor.
+const texto = JSON.stringify(Array.from({ length: 600 }, (_, i) => ({
+  id: i + 1, hora: `${String(7 + Math.floor(i / 50)).padStart(2, "0")}:${String(i % 50).padStart(2, "0")}`,
+  nome: `Pessoa Fictícia ${String(i + 1).padStart(3, "0")}`, tipo: sorteio(4), estado: sorteio(4),
+  contato: `ficticio${i + 1}@exemplo.invalid`, obs: frase(6),
+  historico: Array.from({ length: 5 }, (_, k) => ({ dia: k + 1, estado: sorteio(4), nota: frase(8) })),
+})));
+const agenda = JSON.parse(texto);
+
+// Código do porte de um framework: compilado e executado uma vez.
+let fonte = "const m = {};\n";
+for (let i = 0; i < 1500; i++) {
+  fonte += `m.f${i} = function (a, b) { const r = { id: ${i}, soma: a + b * ${i % 97}, texto: "modulo ${i}" };` +
+    ` if (r.soma % 3 === 0) { r.par = [a, b, ${i}].map(x => x * 2); } else { r.par = null; } return r; };\n`;
+}
+const modulos = new Function(fonte + "return m;")();
+const estadoApp = Object.values(modulos).map((f, i) => f(i, 3));
+
+const linhas = document.getElementById("linhas");
+function celula(tr, conteudo) { const td = tr.insertCell(); td.append(conteudo); return td; }
+function desenhar(filtro = "") {
+  const parte = document.createDocumentFragment();
+  const visiveis = agenda.filter(a => a.nome.toLowerCase().includes(filtro));
+  for (const a of visiveis) {
+    const tr = document.createElement("tr");
+    celula(tr, a.hora); celula(tr, a.nome);
+    const lista = document.createElement("select");
+    tipos.forEach((t, i) => lista.add(new Option(t, i, false, i === a.tipo)));
+    celula(tr, lista);
+    const marca = document.createElement("span");
+    marca.className = "estado"; marca.textContent = estados[a.estado];
+    celula(tr, marca); celula(tr, a.contato); celula(tr, a.obs);
+    const abrir = document.createElement("button");
+    abrir.textContent = "Abrir";
+    abrir.addEventListener("click", () => alert(a.historico.map(h => h.nota).join("\n")));
+    celula(tr, abrir);
+    parte.append(tr);
+  }
+  linhas.replaceChildren(parte);
+  document.getElementById("total").textContent = `${visiveis.length} horários`;
+}
+document.getElementById("busca").addEventListener("input", e => desenhar(e.target.value.toLowerCase()));
+desenhar();
+window.pagina = { agenda, texto, fonte, modulos, estadoApp }; // mantém tudo vivo durante a medição
+// É o sinal que o medir.ps1 espera. Sem requestAnimationFrame: ele não roda em janela coberta.
+addEventListener("load", () => setTimeout(() => { document.title = "Agenda pronta"; }, 0));
+</script>

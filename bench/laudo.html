@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Laudo sintético</title>
+<!-- Gerador de laudo de mentira, usado na medição quando laudos/exemplo.html não existe. -->
+<style>
+  body { font: 14px/1.5 "Segoe UI", sans-serif; margin: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  label { display: block; margin-bottom: 8px; }
+  input, textarea, select { font: inherit; width: 100%; box-sizing: border-box; }
+  #laudo { white-space: pre-wrap; border: 1px solid #bbb; padding: 12px; }
+</style>
+<form id="campos">
+  <label>Exame <select name="Exame"><option>Exame A<option>Exame B</select></label>
+  <label>Duração (min) <input name="Duração" type="number" value="10"></label>
+  <label>Achados <textarea name="Achados" rows="8">Sem achados.</textarea></label>
+  <label>Conclusão <textarea name="Conclusão" rows="4">Dentro do esperado.</textarea></label>
+</form>
+<div id="laudo"></div>
+<script>
+"use strict";
+const campos = document.getElementById("campos");
+const montar = () => {
+  document.getElementById("laudo").textContent =
+    [...new FormData(campos)].map(([nome, valor]) => `${nome}: ${valor}`).join("\n\n");
+};
+campos.addEventListener("input", montar);
+montar();
+</script>

@@ -1,0 +1,24 @@
+[package]
+name = "navegador"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Navegador enxuto para Windows 7 com pouca memória"
+repository = "https://github.com/abnercarnizello/navegador-win7"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading",
+  "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_Debug",
+  "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Controls",
+  "Win32_System_JobObjects", "Win32_Security",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
