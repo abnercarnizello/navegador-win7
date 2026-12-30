@@ -81,6 +81,12 @@ foreach ($nome in 'Navegador.exe', 'Navegador2.exe') {
     $c = Rodar $exe @('--teste=queda') 30; Conferir "$nome com queda" ($c -eq '0xC0000005') $c
     $c = Rodar $exe @('--teste=panico') 30; Conferir "$nome com erro interno" ($c -eq '0x00000065') $c
 }
+# Os mesmos exes sem as funções que o Windows 7 não tem: passam pelos caminhos de reserva da biblioteca do Rust.
+foreach ($nome in 'Navegador.exe', 'Navegador2.exe') {
+    $sim = Join-Path $base "simula-$nome"
+    & python (Join-Path $PSScriptRoot 'simula_win7.py') (Join-Path $base $nome) $sim
+    $c = Rodar $sim @('--teste') 30; Conferir "$nome sem as funções novas" ($c -eq '0x00000000') $c
+}
 $c = Rodar (Join-Path $base 'Navegador.exe') @('--teste=trava') 40; Conferir 'travado, sai sozinho' ($c -eq '0x00000003') $c
 $linhas = Get-Content $registro -Encoding utf8
 Conferir 'o registro diz onde caiu' (@($linhas -match 'CAIU: Código 0xC0000005 em Navegador').Count -eq 2)
@@ -111,7 +117,12 @@ try {
     & cmd /c "`"$(Join-Path $base 'SE-NAO-ABRIR.bat')`" < nul"
     $r = Get-Content (Join-Path $base 'resultado.txt') -Encoding oem
     Write-Host ($r -join "`n")
-    Conferir 'SE-NAO-ABRIR aprova os dois' (@($r -match 'codigo 0x00000000').Count -eq 2)
+    $bom = @($r -match 'codigo 0x00000000').Count -eq 2
+    Conferir 'SE-NAO-ABRIR aprova os dois' $bom
+    if (-not $bom) {
+        (Get-Content (Join-Path $base 'SE-NAO-ABRIR.bat')) -replace '^@echo off', '@echo on' | Set-Content (Join-Path $base 'eco.bat') -Encoding ascii
+        & cmd /c "`"$(Join-Path $base 'eco.bat')`" < nul 2>&1" | Write-Host
+    }
     Start-Sleep 3
     Get-Process Navegador, chrome -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep 2
