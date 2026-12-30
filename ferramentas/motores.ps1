@@ -1,4 +1,4 @@
-# Baixa os motores de 32 bits das fontes oficiais, confere o SHA-256 publicado e extrai.
+# Baixa os motores das fontes oficiais, confere o SHA-256 publicado e extrai.
 # Uso: . motores.ps1; Get-Motores @('supermium') pasta. Traz também a contagem de memória por pasta do motor.
 
 function Get-FonteFirefox {
@@ -22,15 +22,23 @@ function Get-FonteGitHub([string]$nome, [string]$repo, [string]$padrao, [string]
     $versoes = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=15" -Headers $cabecalho
     foreach ($v in $versoes | Where-Object { -not $_.draft -and -not $_.prerelease }) {
         $pacote = $v.assets | Where-Object name -Match $padrao | Select-Object -First 1
-        if (-not $pacote) { Write-Host "$nome $($v.tag_name) sem pacote de 32 bits: $($v.assets.name -join ', ')"; continue }
+        if (-not $pacote) { Write-Host "$nome $($v.tag_name) sem o pacote pedido: $($v.assets.name -join ', ')"; continue }
         if ($pacote.digest -notmatch '^sha256:([0-9a-f]{64})$') { throw "$($pacote.name) sem SHA-256 publicado" }
         Write-Host "$nome $($v.tag_name) de $($v.published_at): $($pacote.name), $([math]::Round($pacote.size / 1MB)) MB"
         return @{ Nome = $nome; Versao = $v.tag_name; Sha256 = $Matches[1]
                   Url = $pacote.browser_download_url; Destino = Join-Path $base $arquivo }
     }
-    throw "nenhuma versão de $nome com pacote de 32 bits"
+    throw "nenhuma versão de $nome com o pacote pedido"
 }
 function Get-FonteSupermium { Get-FonteGitHub supermium win32ss/supermium '_(32|x86)_nonsetup\.zip$' supermium.zip }
+function Get-FonteSupermium64 { Get-FonteGitHub supermium64 win32ss/supermium '_(64|x64)_nonsetup\.zip$' supermium64.zip }
+# Só para comparar: o Chromium da época do último Edge que roda no Windows 7. Sem correções desde 2023.
+function Get-FonteChromium109 {
+    @{ Nome = 'chromium109'; Versao = '109, compilação 1070054'
+       Sha256 = '21796533e57b51ed8c6d20918a8735b2c0c794522255a1e34183e2d48ed9e19d'
+       Url = 'https://commondatastorage.googleapis.com/chromium-browser-snapshots/Win_x64/1070054/chrome-win.zip'
+       Destino = Join-Path $base 'chromium109.zip' }
+}
 
 function Test-I386([string]$exe) {
     $b = [IO.File]::ReadAllBytes($exe)
@@ -39,7 +47,10 @@ function Test-I386([string]$exe) {
 
 function Get-Motores([string[]]$Motor, [string]$base) {
     $fontes = @(foreach ($m in $Motor) {
-        switch ($m) { firefox { Get-FonteFirefox } supermium { Get-FonteSupermium } }
+        switch ($m) {
+            firefox { Get-FonteFirefox } supermium { Get-FonteSupermium }
+            supermium64 { Get-FonteSupermium64 } chromium109 { Get-FonteChromium109 }
+        }
     })
     $fontes | ForEach-Object -Parallel {
         $ProgressPreference = 'SilentlyContinue'
@@ -54,13 +65,13 @@ function Get-Motores([string[]]$Motor, [string]$base) {
         $partes = $f.Nome -eq 'firefox' ? @('core') : @()
         & 7z x $f.Destino "-o$pasta" -y @partes | Out-Null
         if ($LASTEXITCODE) { throw "7z falhou em $($f.Nome)" }
-        $programa = @{ firefox = 'firefox.exe'; supermium = 'chrome.exe' }[$f.Nome]
+        $programa = $f.Nome -eq 'firefox' ? 'firefox.exe' : 'chrome.exe'
         $exe = Get-ChildItem $pasta -Recurse -File -Filter $programa | Select-Object -First 1
         if (-not $exe) {
             Get-ChildItem $pasta -Recurse -File -Filter *.exe | ForEach-Object { Write-Host $_.FullName }
             throw "$programa não está no pacote de $($f.Nome)"
         }
-        if (-not (Test-I386 $exe.FullName)) { throw "$($f.Nome) não é de 32 bits" }
+        if ((Test-I386 $exe.FullName) -ne ($f.Nome -in 'firefox', 'supermium')) { throw "$($f.Nome) não é da arquitetura esperada" }
         Write-Host "$($f.Nome) $($f.Versao), SHA-256 conferido: $($f.Sha256)"
         # Barra no fim: a pasta "firefox" não pode casar com "firefox-outra".
         @{ Nome = $f.Nome; Versao = $f.Versao; Sha256 = $f.Sha256; Exe = $exe.FullName

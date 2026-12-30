@@ -1,11 +1,13 @@
 #Requires -Version 7
 <#
-Mede a memória do Firefox ESR 115 e do Supermium, ambos de 32 bits, com duas janelas abertas.
+Mede a memória dos motores com duas janelas abertas: Firefox ESR 115 (32 bits), Supermium (32 e 64) e Chromium 109.
+As configurações "realocado" repetem o que acontece num Windows 7 em que a chrome.dll não acha lugar fixo na
+memória: cada processo fica com a sua cópia (ferramentas/forca_realocacao.py).
 -Motor mede só um deles (o workflow roda os dois em paralelo).
 Pensado para o windows-latest do GitHub Actions. Só encerra processos dos motores que ele mesmo extraiu.
 Saída: tabela em $GITHUB_STEP_SUMMARY (ou na tela) e bench/resultado.json.
 #>
-param([int]$Repeticoes = 2, [ValidateSet('firefox', 'supermium')][string[]]$Motor = @('firefox', 'supermium'))
+param([int]$Repeticoes = 2, [ValidateSet('firefox', 'supermium', 'supermium64', 'chromium109')][string[]]$Motor = @('supermium', 'supermium64'))
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -84,7 +86,7 @@ function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
     # Na pasta temporária do usuário, como numa instalação comum: em D:\a\_temp o serviço de rede do Supermium não subiu.
     $perfil = Join-Path ([IO.Path]::GetTempPath()) "perfil-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     $null = New-Item -ItemType Directory $perfil
-    if ($motor.Nome -ne 'supermium') {
+    if ($motor.Nome -eq 'firefox') {
         $config.Prefs | Set-Content (Join-Path $perfil 'user.js') -Encoding utf8NoBOM
         $comuns = @('-profile', $perfil)
         $abrir = { param($url) @('-new-window', $url) }
@@ -95,6 +97,7 @@ function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
         $abrir = { param($url) "$modo$url" -split ' ' }
     }
     try {
+        $livre = Get-LivreMB
         $relogio = [Diagnostics.Stopwatch]::StartNew()
         Start-Motor $motor.Exe ($comuns + (& $abrir $paginas[0].Url))
         Wait-Ate { [Janelas]::Titulos($pasta).Count -ge 1 } 60 'a primeira janela'
@@ -113,7 +116,9 @@ function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
             $falta = $s * 1000 - $relogio.ElapsedMilliseconds
             if ($falta -lt 0) { throw "as páginas só ficaram prontas depois de $s s" }
             Start-Sleep -Milliseconds $falta
-            Get-Amostra $pasta
+            $a = Get-Amostra $pasta
+            $a.queda_livre_mb = [math]::Round($livre - (Get-LivreMB))
+            $a
         }
         $quantas = [Janelas]::Titulos($pasta).Count
         if ($quantas -ne 2) { throw "esperava 2 janelas no fim, havia $quantas" }
@@ -129,6 +134,9 @@ function Measure-Configuracao($config, $motor, $paginas, [int[]]$em) {
     }
 }
 
+# Memória disponível: a queda dela conta também o que os processos dividem entre si.
+function Get-LivreMB { (Get-CimInstance Win32_PerfRawData_PerfOS_Memory).AvailableBytes / 1MB }
+
 function Get-Mediana([double[]]$v) {
     $o = @($v | Sort-Object)
     $m = [math]::Floor($o.Count / 2)
@@ -139,7 +147,17 @@ function Get-Mediana([double[]]$v) {
 # ---------- Execução ----------
 
 $motores = @{}
-foreach ($m in Get-Motores $Motor $base) { $motores[$m.Nome] = $m }
+foreach ($m in Get-Motores $Motor $base) {
+    $motores[$m.Nome] = $m
+    if ($m.Nome -like 'supermium*') {
+        $copia = $m.Pasta.TrimEnd('\') + '-realocado'
+        Copy-Item $m.Pasta $copia -Recurse
+        & python (Join-Path $PSScriptRoot '../ferramentas/forca_realocacao.py') $copia | Write-Host
+        if ($LASTEXITCODE) { throw 'não consegui forçar a realocação' }
+        $motores["$($m.Nome)-realocado"] = @{ Nome = $m.Nome; Versao = "$($m.Versao) realocado"; Sha256 = $m.Sha256
+            Pasta = "$copia\"; Exe = Join-Path $copia 'chrome.exe' }
+    }
+}
 
 # Só para não aparecer aba ou pergunta de primeira execução, igual nas duas configurações do motor.
 $prefsNeutras = @(
@@ -151,14 +169,23 @@ $flagsNeutras = @('--no-first-run', '--no-default-browser-check')
 $prefsEnxutas = Get-Content (Join-Path $PSScriptRoot '../motores/firefox.js')
 $flagsEnxutas = @(Get-Content (Join-Path $PSScriptRoot '../motores/supermium.txt') | Where-Object { $_ -match '^--' })
 
+# GPU e rede dentro do processo principal: menos cópias do motor. As páginas seguem isoladas, no sandbox.
+$junto = @('--in-process-gpu', '--enable-features=NetworkServiceInProcess2', '--disable-breakpad')
+
 $configs = @(
     @{ Nome = 'Firefox ESR 115 padrão'; Motor = 'firefox'; Prefs = $prefsNeutras }
     @{ Nome = 'Firefox ESR 115 enxuto'; Motor = 'firefox'; Prefs = $prefsNeutras + $prefsEnxutas }
-    @{ Nome = 'Supermium 32 padrão'; Motor = 'supermium'; Flags = $flagsNeutras }
-    @{ Nome = 'Supermium 32 enxuto, como a barra abre'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas }
-    @{ Nome = 'Supermium 32 enxuto, --in-process-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--in-process-gpu' }
-    @{ Nome = 'Supermium 32 enxuto, --disable-gpu'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas + '--disable-gpu' }
-) | Where-Object { $_.Motor -in $Motor }
+    @{ Nome = 'Supermium 32 enxuto'; Motor = 'supermium'; Flags = $flagsNeutras + $flagsEnxutas }
+    @{ Nome = 'Supermium 32 enxuto, realocado'; Motor = 'supermium-realocado'; Flags = $flagsNeutras + $flagsEnxutas }
+    @{ Nome = 'Supermium 32 enxuto, junto, realocado'; Motor = 'supermium-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto }
+    @{ Nome = 'Supermium 64 enxuto'; Motor = 'supermium64'; Flags = $flagsNeutras + $flagsEnxutas }
+    @{ Nome = 'Supermium 64 enxuto, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas }
+    @{ Nome = 'Supermium 64 enxuto, junto, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto }
+    @{ Nome = 'Supermium 64 enxuto, junto, PC fraco, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto + '--enable-low-end-device-mode' }
+    @{ Nome = 'Supermium 64 enxuto, junto, sem GPU, realocado'; Motor = 'supermium64-realocado'; Flags = $flagsNeutras + $flagsEnxutas + $junto + '--disable-gpu' }
+    @{ Nome = 'Chromium 109 padrão'; Motor = 'chromium109'; Flags = $flagsNeutras }
+    @{ Nome = 'Chromium 109 enxuto'; Motor = 'chromium109'; Flags = $flagsNeutras + $flagsEnxutas }
+) | Where-Object { ($_.Motor -replace '-realocado') -in $Motor }
 
 $laudo = Join-Path $PSScriptRoot '../testes/Gerador_teste.html'
 $laudo = (Resolve-Path $laudo).Path
@@ -204,25 +231,26 @@ $limites = "Medido em $($so.Caption), $ram GB de RAM e $nucleos processadores l�
     'se contêm, então os valores absolutos mudam, e os tempos serão bem maiores.'
 
 $linhas = @('## Memória com duas janelas abertas', '', $limites, '',
-    "$(($motores.Values | ForEach-Object { "$($_.Nome) $($_.Versao)" }) -join ', '), 32 bits. Mediana de $Repeticoes execuções, perfil novo em cada uma. MB, soma de todos os processos do motor.", '',
-    '| Configuração | Processos | Privada 20 s | Privada 45 s | WS privado 20 s | WS privado 45 s | Janela (s) | Páginas prontas (s) |',
-    '|---|---:|---:|---:|---:|---:|---:|---:|')
+    "$(($motores.Values | ForEach-Object { "$($_.Nome) $($_.Versao)" }) -join ', '). Mediana de $Repeticoes execuções, perfil novo em cada uma. MB, soma de todos os processos do motor.", '',
+    '| Configuração | Processos | Privada 20 s | Privada 45 s | WS privado 20 s | WS privado 45 s | Queda na memória livre | Janela (s) | Páginas prontas (s) |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|---:|')
 $falhou = $false
 foreach ($nome in $resultados.Keys) {
     $execucoes = @($resultados[$nome].execucoes)
     if ($resultados[$nome].erros) { $falhou = $true }
-    if (-not $execucoes) { $linhas += "| $nome | falhou | | | | | | |"; continue }
+    if (-not $execucoes) { $linhas += "| $nome | falhou | | | | | | | |"; continue }
     $med = [ordered]@{ execucoes_validas = $execucoes.Count
         processos_45s = Get-Mediana ($execucoes | ForEach-Object { $_.amostras[1].processos })
         privada_20s_mb = Get-Mediana ($execucoes | ForEach-Object { $_.amostras[0].privada_mb })
         privada_45s_mb = Get-Mediana ($execucoes | ForEach-Object { $_.amostras[1].privada_mb })
         ws_privado_20s_mb = Get-Mediana ($execucoes | ForEach-Object { $_.amostras[0].ws_privado_mb })
         ws_privado_45s_mb = Get-Mediana ($execucoes | ForEach-Object { $_.amostras[1].ws_privado_mb })
+        queda_livre_45s_mb = Get-Mediana ($execucoes | ForEach-Object { $_.amostras[1].queda_livre_mb })
         janela_s = Get-Mediana ($execucoes | ForEach-Object { $_.janela_s })
         paginas_prontas_s = Get-Mediana ($execucoes | ForEach-Object { $_.paginas_prontas_s }) }
     $resultados[$nome].mediana = $med
     $aviso = $execucoes.Count -lt $Repeticoes ? " ($($execucoes.Count) de $Repeticoes)" : ''
-    $linhas += "| $nome$aviso | $($med.processos_45s) | $($med.privada_20s_mb) | $($med.privada_45s_mb) | $($med.ws_privado_20s_mb) | $($med.ws_privado_45s_mb) | $($med.janela_s) | $($med.paginas_prontas_s) |"
+    $linhas += "| $nome$aviso | $($med.processos_45s) | $($med.privada_20s_mb) | $($med.privada_45s_mb) | $($med.ws_privado_20s_mb) | $($med.ws_privado_45s_mb) | $($med.queda_livre_45s_mb) | $($med.janela_s) | $($med.paginas_prontas_s) |"
 }
 $linhas += '', 'Privada: memória que o motor reservou para si (PrivateMemorySize64). WS privado: a parte dela que está na RAM.'
 foreach ($nome in $resultados.Keys) { foreach ($e in $resultados[$nome].erros) { $linhas += "- ${nome}: $e" } }
@@ -238,6 +266,11 @@ foreach ($nome in $resultados.Keys) { foreach ($e in $resultados[$nome].erros) {
 } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $PSScriptRoot 'resultado.json') -Encoding utf8NoBOM
 
 $linhas | Write-Host
+foreach ($nome in $resultados.Keys) {
+    foreach ($e in @($resultados[$nome].execucoes) | Select-Object -Last 1) {
+        Write-Host "${nome}: $(($e.amostras[1].detalhe | ForEach-Object { "$($_.tipo) $($_.ws_privado_mb)" }) -join ', ')"
+    }
+}
 if ($env:GITHUB_STEP_SUMMARY) { $linhas | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM }
 Remove-Item $base -Recurse -Force -ErrorAction SilentlyContinue
 if ($falhou) { exit 1 }
