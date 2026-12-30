@@ -8,6 +8,7 @@ param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Motor, 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+. (Join-Path $PSScriptRoot 'motores.ps1')
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
 public static class W {
@@ -127,6 +128,11 @@ try {
     Conferir 'botão Micromed: arquivo apagado' (-not (Get-ChildItem $baixados -Filter 'LaudoMicromed_*' -ErrorAction SilentlyContinue))
     Foto '4-micromed'
 
+    $m = Get-Amostra ((Resolve-Path $Motor).Path.TrimEnd('\') + '\')
+    $passos.Add("medida  motor com as duas janelas: $($m.processos) processos, $($m.privada_mb) MB privados, $($m.ws_privado_mb) MB de WS privado")
+    $m.detalhe | Group-Object { $_.tipo } | ForEach-Object {
+        $passos.Add("medida    $($_.Count)x $($_.Name): $([math]::Round(($_.Group | ForEach-Object { $_.ws_privado_mb } | Measure-Object -Sum).Sum)) MB") }
+    $passos | Where-Object { $_ -like 'medida*' } | Write-Host
     $casca = Get-Process -Id $p.Id
     Conferir 'a barra gasta pouco' ($casca.PrivateMemorySize64 -lt 25MB) "$([math]::Round($casca.PrivateMemorySize64 / 1MB, 1)) MB privados"
 

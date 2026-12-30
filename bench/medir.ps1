@@ -64,54 +64,9 @@ public static class Janelas {
 
 # ---------- Processos ----------
 
-# A pasta do motor foi criada por este script, então tudo o que roda dela é nosso. Isso vale mais que
-# seguir pai e filho: o firefox.exe inicial termina e deixa os outros sem pai.
-function Get-ProcessosDe([string]$pasta) {
-    @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and
-        $_.ExecutablePath.StartsWith($pasta, [StringComparison]::OrdinalIgnoreCase) })
-}
-
-function Stop-Motor([string]$pasta) {
-    foreach ($tentativa in 1..20) {
-        $vivos = Get-ProcessosDe $pasta
-        if (-not $vivos) { return }
-        $vivos | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Start-Sleep -Milliseconds 500
-    }
-    throw 'o motor não encerrou'
-}
-
-function Get-Tipo([string]$linha) {
-    if ($linha -match '--utility-sub-type=[\w.]*?(\w+)(?=\s|$)') { return $Matches[1] }
-    if ($linha -match '--type=([\w-]+)') { return $Matches[1] }
-    if ($linha -match '-contentproc\b.*\s(\w+)\s*$') { return $Matches[1] }
-    'principal'
-}
-
-function Get-Amostra([string]$pasta) {
-    $contador = @{}
-    Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $contador[[int]$_.IDProcess] = $_.WorkingSetPrivate }
-    $lista = foreach ($p in Get-ProcessosDe $pasta) {
-        $id = [int]$p.ProcessId
-        $vivo = Get-Process -Id $id -ErrorAction SilentlyContinue
-        if (-not $vivo -or -not $contador.ContainsKey($id)) { continue }  # terminou no meio da leitura
-        [ordered]@{ tipo = Get-Tipo $p.CommandLine
-                    privada_mb = [math]::Round($vivo.PrivateMemorySize64 / 1MB, 1)
-                    ws_privado_mb = [math]::Round($contador[$id] / 1MB, 1) }
-    }
-    $lista = @($lista)
-    if (-not $lista) { throw 'o motor fechou antes da medição' }
-    [ordered]@{ processos = $lista.Count
-                privada_mb = [math]::Round(($lista | ForEach-Object { $_.privada_mb } | Measure-Object -Sum).Sum, 1)
-                ws_privado_mb = [math]::Round(($lista | ForEach-Object { $_.ws_privado_mb } | Measure-Object -Sum).Sum, 1)
-                detalhe = $lista }
-}
-
 function Start-Motor([string]$exe, [string[]]$argumentos) {
-    $i = [Diagnostics.ProcessStartInfo]::new($exe)
-    $i.UseShellExecute = $false
-    foreach ($a in $argumentos) { $i.ArgumentList.Add($a) }
-    [Diagnostics.Process]::Start($i).Dispose()
+    # Pelo shell, como um duplo clique: sem herdar a entrada e a saída redirecionadas do Actions.
+    Start-Process $exe -ArgumentList ($argumentos | ForEach-Object { $_.Contains(' ') ? "`"$_`"" : $_ })
 }
 
 function Wait-Ate([scriptblock]$condicao, [int]$segundos, [string]$oque) {
