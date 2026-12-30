@@ -15,7 +15,7 @@ Uma barra em Rust (2,4 MB de memória) fica no topo da tela com um botão por de
 
 ## Instalar
 
-O pacote está em [Releases](https://github.com/abnercarnizello/navegador-win7/releases). O passo a passo está no [LEIA-ME](pacote/LEIA-ME.txt) que vem dentro dele.
+O pacote está na pasta [baixar](baixar). O passo a passo está no [LEIA-ME](pacote/LEIA-ME.txt) que vem dentro dele. `ferramentas/empacota.sh` refaz o zip, e o teste de ponta a ponta roda também com ele.
 
 ## Segurança
 

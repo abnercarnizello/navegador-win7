@@ -62,6 +62,14 @@ jobs:
           . ./ferramentas/motores.ps1
           $m = Get-Motores @('${{ matrix.motor }}') $env:RUNNER_TEMP
           ./ferramentas/fumaca.ps1 dist/navegador.exe $m.Pasta -Saida fumaca
+      # O mesmo teste com o exe do zip que as pessoas baixam.
+      - name: Ponta a ponta com o pacote
+        if: matrix.motor == 'supermium'
+        shell: pwsh
+        run: |
+          Expand-Archive baixar/*.zip $env:RUNNER_TEMP/pacote
+          $motor = (Get-ChildItem $env:RUNNER_TEMP/supermium -Recurse -Filter chrome.exe | Select-Object -First 1).DirectoryName
+          ./ferramentas/fumaca.ps1 $env:RUNNER_TEMP/pacote/Navegador/Navegador.exe $motor -Saida fumaca/pacote
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
