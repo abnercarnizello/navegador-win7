@@ -128,7 +128,10 @@ try {
     Conferir 'botão Micromed: arquivo apagado' (-not (Get-ChildItem $baixados -Filter 'LaudoMicromed_*' -ErrorAction SilentlyContinue))
     Foto '4-micromed'
 
-    $m = Get-Amostra ((Resolve-Path $Motor).Path.TrimEnd('\') + '\')
+    # O Windows pode informar o caminho pela junção ou pelo destino dela.
+    $raiz = @((Join-Path $base 'motor'), (Resolve-Path $Motor).Path) | ForEach-Object { $_.TrimEnd('\') + '\' } |
+        Where-Object { Get-ProcessosDe $_ } | Select-Object -First 1
+    $m = Get-Amostra $raiz
     $passos.Add("medida  motor com as duas janelas: $($m.processos) processos, $($m.privada_mb) MB privados, $($m.ws_privado_mb) MB de WS privado")
     $m.detalhe | Group-Object { $_.tipo } | ForEach-Object {
         $passos.Add("medida    $($_.Count)x $($_.Name): $([math]::Round(($_.Group | ForEach-Object { $_.ws_privado_mb } | Measure-Object -Sum).Sum)) MB") }
