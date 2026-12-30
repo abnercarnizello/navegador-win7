@@ -1,0 +1,43 @@
+--- a/base/files/file_util.cc
++++ b/base/files/file_util.cc
+@@ -39,7 +39,6 @@
+ 
+ #if BUILDFLAG(IS_WIN)
+ #include <windows.h>
+-#endif
+ #include "base/win/windows_version.h"
+ #include "base/logging.h"
+ #include "base/scoped_native_library.h"
+@@ -77,6 +76,7 @@ void TouchPagesInRange(const void* base_addr, uint32_t length) {
+ }
+ 
+ }  // namespace
++#endif  // BUILDFLAG(IS_WIN)
+ 
+ namespace base {
+ 
+@@ -568,6 +568,7 @@ FilePath GetUniquePathWithSuffixFormat(const FilePath& path,
+   return FilePath();
+ }
+ 
++#if BUILDFLAG(IS_WIN)
+ namespace internal {
+ 
+ bool PreReadFileSlow(const FilePath& file_path, int64_t max_bytes) {
+@@ -644,5 +645,6 @@ bool PreReadFileSlow(const FilePath& file_path, int64_t max_bytes) {
+ }
+ 
+ }  // namespace internal
++#endif  // BUILDFLAG(IS_WIN)
+ 
+ }  // namespace base
+--- a/sandbox/policy/BUILD.gn
++++ b/sandbox/policy/BUILD.gn
+@@ -210,6 +210,7 @@ if (is_win) {
+     ]
+     deps = [
+       "//base:base_static",  # pe_image
++      "//sandbox/win:service_resolver",
+     ]
+   }
+ }
