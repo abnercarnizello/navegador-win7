@@ -1,0 +1,140 @@
+#Requires -Version 7
+<#
+Teste de ponta a ponta num Windows com área de trabalho: monta a pasta como na instalação, abre o navegador,
+clica na barra, copia o laudo pelos dois caminhos, cola num RichEdit e confere o formato, e fecha tudo.
+Uso: fumaca.ps1 <navegador.exe> <pasta do motor extraído> [-Saida pasta]
+#>
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Motor, [string]$Saida = 'fumaca')
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
+public static class W {
+  public struct R { public int L, T, Ri, B; }
+  delegate bool V(IntPtr h, IntPtr p);
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32")] public static extern bool SystemParametersInfoW(uint a, uint b, ref R r, uint c);
+  [DllImport("user32")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+  [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32")] static extern bool EnumWindows(V v, IntPtr p);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+  public static string Titulo(IntPtr h) { var s = new StringBuilder(512); GetWindowTextW(h, s, 512); return s.ToString(); }
+  public static List<string> Janelas() {
+    var l = new List<string>();
+    EnumWindows((h, p) => { var c = new StringBuilder(64); GetClassNameW(h, c, 64); string n = c.ToString();
+      if (IsWindowVisible(h) && (n == "Chrome_WidgetWin_1" || n == "MozillaWindowClass") && Titulo(h) != "") l.Add(Titulo(h));
+      return true; }, IntPtr.Zero);
+    return l;
+  }
+  public static void Clique(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+}
+'@
+
+$null = New-Item -ItemType Directory -Force $Saida
+$Saida = (Resolve-Path $Saida).Path
+$falhas = [Collections.Generic.List[string]]::new()
+$passos = [Collections.Generic.List[string]]::new()
+function Conferir([string]$nome, [bool]$ok, [string]$detalhe = '') {
+    $l = "$($ok ? 'ok   ' : 'FALHA') $nome $detalhe"; Write-Host $l; $passos.Add($l); if (-not $ok) { $falhas.Add($nome) }
+}
+function Esperar([scriptblock]$c, [int]$s) {
+    $r = [Diagnostics.Stopwatch]::StartNew()
+    while ($r.Elapsed.TotalSeconds -lt $s) { if (& $c) { return $true }; Start-Sleep -Milliseconds 200 }
+    $false
+}
+function Foto([string]$nome) {
+    $t = [Windows.Forms.SystemInformation]::VirtualScreen
+    $b = [Drawing.Bitmap]::new($t.Width, $t.Height)
+    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($t.Location, [Drawing.Point]::Empty, $t.Size); $g.Dispose()
+    $b.Save((Join-Path $Saida "$nome.png")); $b.Dispose()
+}
+# A área de transferência exige thread STA.
+function Em-STA([scriptblock]$b) {
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+    $p = [powershell]::Create(); $p.Runspace = $rs; $null = $p.AddScript("Add-Type -AssemblyName System.Windows.Forms, System.Drawing;" + $b)
+    try { $p.Invoke(); if ($p.HadErrors) { Write-Host ($p.Streams.Error -join "`n") } } finally { $p.Dispose(); $rs.Dispose() }
+}
+$lerArea = {
+    $d = [Windows.Forms.Clipboard]::GetDataObject()
+    $c = [Windows.Forms.RichTextBox]::new()
+    $rtf = $d.GetData('Rich Text Format')
+    if ($rtf) { $c.Rtf = "$rtf" }
+    $c.Select(0, 5)
+    [pscustomobject]@{ Formatos = $d.GetFormats($false) -join ', '; TemHtml = $d.GetDataPresent('HTML Format', $false)
+        TemRtf = [bool]$rtf; Texto = "$($d.GetData('UnicodeText'))"; TextoRtf = $c.Text
+        Alinhamento = "$($c.SelectionAlignment)"; Negrito = [bool]($c.SelectionFont -and $c.SelectionFont.Bold); Rtf = "$rtf" }
+}
+
+$base = Join-Path ([IO.Path]::GetTempPath()) "nav teste ção $PID"   # espaço e acento de propósito
+$null = New-Item -ItemType Directory (Join-Path $base 'laudos')
+Copy-Item $Exe (Join-Path $base 'Navegador.exe')
+$null = New-Item -ItemType Junction (Join-Path $base 'motor') -Target (Resolve-Path $Motor).Path
+Copy-Item (Join-Path $PSScriptRoot '../testes/Gerador_teste.html') (Join-Path $base 'laudos')
+"[destino]`nnome = Agenda`nendereco = http://127.0.0.1:8766/agenda.html" | Set-Content (Join-Path $base 'navegador.ini') -Encoding utf8NoBOM
+$servidor = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @('-m', 'http.server', 8766, '--bind', '127.0.0.1',
+    '--directory', "`"$((Resolve-Path (Join-Path $PSScriptRoot '../bench')).Path)`"")
+$relogio = [Diagnostics.Stopwatch]::StartNew()
+$p = Start-Process (Join-Path $base 'Navegador.exe') -PassThru
+try {
+    Conferir 'a barra abre' (Esperar { [W]::FindWindowW('NavegadorWin7Barra', $null) -ne [IntPtr]::Zero } 15) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s"
+    $barra = [W]::FindWindowW('NavegadorWin7Barra', $null)
+    $rb = [W+R]::new(); $null = [W]::GetWindowRect($barra, [ref]$rb)
+    Conferir 'a agenda abre sozinha' (Esperar { [W]::Janelas() -match 'Agenda pronta' } 45) "$([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s; janelas: $([W]::Janelas() -join ' | ')"
+    Start-Sleep 2; Foto '1-agenda'
+    $area = [W+R]::new(); $null = [W]::SystemParametersInfoW(0x30, 0, [ref]$area, 0)
+    Conferir 'a barra reserva o topo' ($rb.T -eq 0 -and $area.T -eq $rb.B) "barra $($rb.T)-$($rb.B), área útil a partir de $($area.T)"
+    $rj = [W+R]::new(); $null = [W]::GetWindowRect([W]::GetForegroundWindow(), [ref]$rj)
+    Conferir 'a janela do motor fica abaixo da barra' ($rj.T -ge $rb.B - 12) "topo em $($rj.T)"
+
+    # Segundo botão: o primeiro destino ocupa o começo da barra; varre até a janela do laudo aparecer.
+    $abriu = $false
+    foreach ($x in 130, 170, 210, 100) {
+        [W]::Clique($rb.L + $x, [int](($rb.T + $rb.B) / 2)); 
+        if (Esperar { [W]::Janelas() -match 'Laudo sint' } 12) { $abriu = $true; break }
+    }
+    Conferir 'o botão do laudo abre o gerador' $abriu "janelas: $([W]::Janelas() -join ' | ')"
+    $null = Esperar { [W]::Titulo([W]::GetForegroundWindow()) -match 'Laudo sint' } 5
+    Start-Sleep 2; Foto '2-laudo'
+
+    Em-STA { [Windows.Forms.Clipboard]::Clear() }
+    [Windows.Forms.SendKeys]::SendWait('^{ENTER}')
+    $null = Esperar { [W]::Janelas() -match 'Copiado' } 8
+    Start-Sleep 2
+    $a = Em-STA $lerArea
+    Write-Host "título: $([W]::Janelas() -join ' | '); formatos: $($a.Formatos)"
+    Conferir 'copiar laudo mantém o HTML' $a.TemHtml
+    Conferir 'copiar laudo ganha RTF' $a.TemRtf
+    Conferir 'colado no RichEdit: título centralizado e em negrito' ($a.Alinhamento -eq 'Center' -and $a.Negrito) "$($a.Alinhamento), negrito $($a.Negrito)"
+    Conferir 'colado no RichEdit: texto com acentos' ($a.TextoRtf -match 'TÍTULO DE TESTE' -and $a.TextoRtf -match 'acentuação, 0,56') ($a.TextoRtf -replace '\s+', ' ')
+    Conferir 'texto simples preservado' ($a.Texto -match 'CONCLUSÃO')
+    Foto '3-copiado'
+
+    [Windows.Forms.SendKeys]::SendWait('^+{ENTER}')
+    $null = Esperar { (Em-STA $lerArea).TextoRtf -match 'MICROMED' } 12
+    $b = Em-STA $lerArea
+    Conferir 'botão Micromed: laudo na área, formatado' ($b.TextoRtf -match 'TÍTULO MICROMED' -and $b.Alinhamento -eq 'Center' -and $b.Negrito) ($b.TextoRtf -replace '\s+', ' ')
+    $baixados = Join-Path $env:USERPROFILE 'Downloads'
+    Conferir 'botão Micromed: arquivo apagado' (-not (Get-ChildItem $baixados -Filter 'LaudoMicromed_*' -ErrorAction SilentlyContinue))
+    Foto '4-micromed'
+
+    $casca = Get-Process -Id $p.Id
+    Conferir 'a barra gasta pouco' ($casca.PrivateMemorySize64 -lt 25MB) "$([math]::Round($casca.PrivateMemorySize64 / 1MB, 1)) MB privados"
+
+    [W]::Clique($rb.Ri - 40, [int](($rb.T + $rb.B) / 2))
+    Conferir 'Sair fecha tudo' (Esperar { $p.HasExited -and -not ([W]::Janelas() -match 'Agenda|Copiado|Laudo|Baixado') } 30) "janelas: $([W]::Janelas() -join ' | ')"
+    Start-Sleep 1
+    $null = [W]::SystemParametersInfoW(0x30, 0, [ref]$area, 0)
+    Conferir 'o topo é devolvido' ($area.T -eq 0) "área útil a partir de $($area.T)"
+    Conferir 'o cache saiu' (-not (Test-Path (Join-Path $base 'perfil/Default/Cache')) -and -not (Test-Path (Join-Path $base 'perfil/cache2')))
+} finally {
+    Foto '5-fim'
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+    Stop-Process -Id $servidor.Id -Force -ErrorAction SilentlyContinue
+    if ($env:GITHUB_STEP_SUMMARY) { @('## Ponta a ponta', '', '```') + $passos + '```' | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8NoBOM }
+}
+if ($falhas.Count) { Write-Host "Falhas: $($falhas -join '; ')"; exit 1 }

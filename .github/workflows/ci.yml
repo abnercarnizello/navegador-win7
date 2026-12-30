@@ -41,8 +41,11 @@ jobs:
 
   windows:
     needs: testes
+    strategy:
+      fail-fast: false
+      matrix: { motor: [supermium, r3dfox] }
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,7 +54,16 @@ jobs:
         with:
           name: navegador
           path: dist
-      - name: Fumaça
-        if: hashFiles('ferramentas/fumaca.ps1') != ''
+      - name: Ponta a ponta
         shell: pwsh
-        run: ./ferramentas/fumaca.ps1 dist/navegador.exe
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # só para o limite de consultas da API
+        run: |
+          . ./ferramentas/motores.ps1
+          $m = Get-Motores @('${{ matrix.motor }}') $env:RUNNER_TEMP
+          ./ferramentas/fumaca.ps1 dist/navegador.exe $m.Pasta -Saida fumaca
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fumaca-${{ matrix.motor }}
+          path: fumaca

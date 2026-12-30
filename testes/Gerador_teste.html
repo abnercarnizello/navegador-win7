@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Laudo sintético</title>
+<!-- Imita um gerador de laudo: mesmos caminhos de cópia (HTML na área de transferência) e de download em RTF. -->
+<style>
+  body { font: 14px/1.5 "Segoe UI", sans-serif; margin: 16px; }
+  #laudo { border: 1px solid #bbb; padding: 12px; margin-top: 12px; }
+</style>
+<button id="copiar">Copiar laudo (Ctrl+Enter)</button>
+<button id="micromed">Copiar p/ Micromed (Ctrl+Shift+Enter)</button>
+<span id="estado"></span>
+<div id="laudo"></div>
+<script>
+"use strict";
+const HTML = '<div style="font-family:Arial,sans-serif;color:#000;font-size:12pt;line-height:1.35">' +
+  '<div style="font-size:17pt;font-weight:700;text-align:center;margin:0 0 26pt">TÍTULO DE TESTE</div>' +
+  '<div style="margin:0 0 15pt"><strong style="font-weight:700">CONCLUSÃO:</strong><br>Frase com acentuação, ' +
+  '<span style="white-space:nowrap">0,56 mg/kg</span> e "aspas".</div></div>';
+const TEXTO = 'TÍTULO DE TESTE\r\n\r\nCONCLUSÃO:\r\nFrase com acentuação, 0,56 mg/kg e "aspas".';
+const RTF = "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset0 Arial;}}\\uc1\\f0\\fs24\n" +
+  "\\pard\\qc\\b\\fs34 T\\'cdTULO MICROMED\\b0\\fs24\\par\n\\pard\\ql\\par\n\\b CONCLUS\\'c3O:\\b0\\par\nFrase.\\par\n}";
+document.getElementById("laudo").innerHTML = HTML;
+const dizer = t => { document.getElementById("estado").textContent = t; document.title = t; };
+async function copiar() {
+  try {
+    if (typeof ClipboardItem === "undefined") throw Error("sem ClipboardItem");
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([HTML], { type: "text/html" }), "text/plain": new Blob([TEXTO], { type: "text/plain" }) })]);
+    dizer("Copiado pela API");
+  } catch (e) {
+    const ao = ev => { ev.preventDefault(); ev.clipboardData.setData("text/html", HTML); ev.clipboardData.setData("text/plain", TEXTO); };
+    document.addEventListener("copy", ao);
+    const ok = document.execCommand("copy");
+    document.removeEventListener("copy", ao);
+    dizer(ok ? "Copiado pelo comando" : "Falhou: " + e);
+  }
+}
+function micromed() {
+  const url = URL.createObjectURL(new Blob([RTF], { type: "application/rtf" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = "LaudoMicromed_" + Date.now() + ".rtf"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  dizer("Baixado");
+}
+document.getElementById("copiar").onclick = copiar;
+document.getElementById("micromed").onclick = micromed;
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); e.shiftKey ? micromed() : copiar(); }
+});
+</script>
