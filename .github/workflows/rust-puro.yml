@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: rust-puro
   cancel-in-progress: false
@@ -125,6 +126,20 @@ jobs:
             ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $m.p "$($m.n)-amigo.png" https://amigoapp.com.br/
             ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $m.p "$($m.n)-pesada.png" http://127.0.0.1:8765/pesada/index.html 25
           }
+      - name: Acentos, e a página que nunca para
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          Start-Process python -WindowStyle Hidden -ArgumentList '-c', '"import socket,time;s=socket.create_server((''127.0.0.1'',8766));time.sleep(9999)"'
+          # Uma vez só: o pacote anterior, para comparar.
+          gh run download 53017455072 -R $env:GITHUB_REPOSITORY -n motor-rust -D anterior
+          Copy-Item motor-rust/*.dll anterior/
+          "ANTERIOR"; ./ramo/servo/uso.ps1 anterior; "NOVO"
+          ./ramo/servo/uso.ps1 motor-rust
+          exit $LASTEXITCODE
       - name: Ponta a ponta com a barra
         if: ${{ !cancelled() }}
         shell: pwsh

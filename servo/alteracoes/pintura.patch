@@ -1,3 +1,19 @@
+diff --git a/engine/servo-embedder-traits/lib.rs b/engine/servo-embedder-traits/lib.rs
+index 5db6f90..c987d74 100644
+--- a/engine/servo-embedder-traits/lib.rs
++++ b/engine/servo-embedder-traits/lib.rs
+@@ -304,6 +304,11 @@ pub trait RefreshDriver {
+     /// Multiple callbacks may be registered for the same frame. It is up to the implementation
+     /// to call *all* callbacks that have been registered since the last frame.
+     fn observe_next_frame(&self, start_frame_callback: Box<dyn Fn() + Send + 'static>);
++
++    /// navegador-win7: o mesmo, quando só há animação de CSS e ninguém mexe: pode vir mais tarde.
++    fn observe_next_frame_calmly(&self, start_frame_callback: Box<dyn Fn() + Send + 'static>) {
++        self.observe_next_frame(start_frame_callback);
++    }
+ }
+ 
+ /// Credentials to use in an HTTP authentication challenge.
 diff --git a/engine/servo-paint-api/rendering_context.rs b/engine/servo-paint-api/rendering_context.rs
 index 3d85b05..320f736 100644
 --- a/engine/servo-paint-api/rendering_context.rs
@@ -216,10 +232,20 @@ index 7778303..3ba6bb1 100644
          &mut self,
          rendering_context: Rc<dyn RenderingContext>,
 diff --git a/engine/servo-paint/painter.rs b/engine/servo-paint/painter.rs
-index 45c8c4c..0b2b586 100644
+index 45c8c4c..fbab9b0 100644
 --- a/engine/servo-paint/painter.rs
 +++ b/engine/servo-paint/painter.rs
-@@ -192,7 +192,7 @@ pub(crate) struct Painter {
+@@ -169,6 +169,9 @@ pub(crate) struct Painter {
+     /// A [`RefreshDriverObserver`] for WebView content animations.
+     pub(crate) animation_refresh_driver_observer: Rc<AnimationRefreshDriverObserver>,
+ 
++    /// navegador-win7: quando o usuário mexeu pela última vez.
++    last_input: Cell<Instant>,
++
+     /// The WebRender [`RenderApi`] interface used to communicate with WebRender.
+     pub(crate) webrender_api: RenderApi,
+ 
+@@ -192,7 +195,7 @@ pub(crate) struct Painter {
      pub(crate) wants_warm_up: bool,
  
      /// The GL bindings for webrender
@@ -228,7 +254,7 @@ index 45c8c4c..0b2b586 100644
  
      /// The last position in the rendered view that the mouse moved over. This becomes `None`
      /// when the mouse leaves the rendered view.
-@@ -342,6 +342,8 @@ impl Painter {
+@@ -342,6 +345,8 @@ impl Painter {
                  .expect("Unable to initialize WebRender worker pool."),
          ));
  
@@ -237,7 +263,7 @@ index 45c8c4c..0b2b586 100644
          let painter_id = PainterId::next();
          let (mut webrender_renderer, webrender_api_sender) = webrender::create_webrender_instance(
              webrender_gl.clone(),
-@@ -373,9 +375,22 @@ impl Painter {
+@@ -373,9 +378,22 @@ impl Painter {
                  render_backend_hooks: Some(Box::new(BoostWebRenderThread)),
                  scene_builder_hooks: Some(Box::new(BoostWebRenderThread)),
                  shared_font_namespace: Some(painter_id.into()),
@@ -261,7 +287,29 @@ index 45c8c4c..0b2b586 100644
          )
          .expect("Unable to initialize WebRender.");
  
-@@ -707,10 +722,20 @@ impl Painter {
+@@ -417,6 +435,7 @@ impl Painter {
+             frame_delayer: Default::default(),
+             wants_early_tick: Default::default(),
+             has_painted_in_frame: Default::default(),
++            last_input: Cell::new(Instant::now()),
+             animation_image_cache: FxHashMap::default(),
+             shared_images,
+             shared_image_ids: FxHashMap::default(),
+@@ -590,6 +609,13 @@ impl Painter {
+             .any(WebViewRenderer::animation_callbacks_running)
+     }
+ 
++    /// navegador-win7: só anima o CSS, como um aviso que pisca sem parar, e ninguém mexe faz um segundo.
++    /// Trinta quadros por segundo bastam, e o processador descansa.
++    pub(crate) fn is_calm(&self) -> bool {
++        !self.animation_callbacks_running() &&
++            self.last_input.get().elapsed() > Duration::from_secs(1)
++    }
++
+     pub(crate) fn animating_webviews(&self) -> Vec<WebViewId> {
+         self.webview_renderers
+             .values()
+@@ -707,10 +733,20 @@ impl Painter {
      /// The first frame that needs them makes new ones.
      pub(crate) fn release_render_targets(&mut self) {
          self.webrender_api
@@ -283,6 +331,80 @@ index 45c8c4c..0b2b586 100644
      }
  
      fn is_frame_after_release_missing(&self) -> bool {
+@@ -1937,6 +1973,7 @@ impl Painter {
+         webview_id: WebViewId,
+         event: InputEventAndId,
+     ) -> bool {
++        self.last_input.set(Instant::now());
+         self.webview_renderers
+             .get_mut(&webview_id)
+             .is_some_and(|webview_renderer| {
+@@ -1966,6 +2003,7 @@ impl Painter {
+         scroll: Scroll,
+         point: WebViewPoint,
+     ) {
++        self.last_input.set(Instant::now());
+         if let Some(webview_renderer) = self.webview_renderers.get_mut(&webview_id) {
+             webview_renderer.notify_scroll_event(scroll, point);
+         }
+diff --git a/engine/servo-paint/refresh_driver.rs b/engine/servo-paint/refresh_driver.rs
+index 03512b9..afc2a6a 100644
+--- a/engine/servo-paint/refresh_driver.rs
++++ b/engine/servo-paint/refresh_driver.rs
+@@ -57,7 +57,7 @@ impl BaseRefreshDriver {
+ 
+         // If this is the first observer, make sure to observe the next frame.
+         if observers.len() == 1 {
+-            self.observe_next_frame();
++            self.observe_next_frame(false);
+         }
+     }
+ 
+@@ -81,20 +81,25 @@ impl BaseRefreshDriver {
+         };
+ 
+         if still_has_observers {
+-            self.observe_next_frame();
++            self.observe_next_frame(painter.is_calm());
+         }
+         true
+     }
+ 
+-    fn observe_next_frame(&self) {
++    fn observe_next_frame(&self, is_calm: bool) {
+         self.waiting_for_frame.store(true, Ordering::Relaxed);
+ 
+         let waiting_for_frame = self.waiting_for_frame.clone();
+         let event_loop_waker = self.event_loop_waker.clone_box();
+-        self.refresh_driver.observe_next_frame(Box::new(move || {
++        let callback = Box::new(move || {
+             waiting_for_frame.store(false, Ordering::Relaxed);
+             event_loop_waker.wake();
+-        }));
++        });
++        if is_calm {
++            self.refresh_driver.observe_next_frame_calmly(callback);
++        } else {
++            self.refresh_driver.observe_next_frame(callback);
++        }
+     }
+ 
+     /// Whether or not the renderer should trigger a message to the embedder to request a
+@@ -259,6 +264,14 @@ impl RefreshDriver for TimerRefreshDriver {
+         const FRAME_DURATION: Duration = Duration::from_millis(1000 / 120);
+         self.queue_timer(FRAME_DURATION, new_start_frame_callback);
+     }
++
++    fn observe_next_frame_calmly(
++        &self,
++        new_start_frame_callback: Box<dyn Fn() + Send + 'static>,
++    ) {
++        const FRAME_DURATION: Duration = Duration::from_millis(1000 / 30);
++        self.queue_timer(FRAME_DURATION, new_start_frame_callback);
++    }
+ }
+ 
+ impl Drop for TimerRefreshDriver {
 diff --git a/engine/servo-paint/web_content_animation.rs b/engine/servo-paint/web_content_animation.rs
 index 7d514c9..364168a 100644
 --- a/engine/servo-paint/web_content_animation.rs

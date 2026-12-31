@@ -62,6 +62,21 @@ mod win {
         }
     }
 
+    /// Se nenhum ponto de uma grade de 12 por 12 na janela é dela na tela.
+    pub fn coberta(j: &Window) -> bool {
+        let h = hwnd(j);
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        let mut o = POINT { x: 0, y: 0 };
+        if unsafe { IsWindowVisible(h) == 0 || GetClientRect(h, &mut r) == 0 || ClientToScreen(h, &mut o) == 0 } || r.right < 8 || r.bottom < 8 {
+            return false;
+        }
+        let em = |i: i32, tamanho: i32| 2 + (tamanho - 5) * i / 11;
+        (0..144).all(|i| unsafe {
+            let p = POINT { x: o.x + em(i % 12, r.right), y: o.y + em(i / 12, r.bottom) };
+            GetAncestor(WindowFromPoint(p), GA_ROOT) != h
+        })
+    }
+
     pub fn atributos() -> WindowAttributes {
         // A classe é a que a barra procura nas janelas do motor.
         Window::default_attributes().with_title("Navegador").with_visible(false).with_maximized(true).with_class_name("Chrome_WidgetWin_1")
@@ -276,6 +291,9 @@ pub use outro::*;
 mod outro {
     use super::*;
 
+    pub fn coberta(_: &Window) -> bool {
+        false
+    }
     pub fn atributos() -> WindowAttributes {
         Window::default_attributes().with_title("Navegador").with_visible(false)
     }

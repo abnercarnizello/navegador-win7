@@ -79,6 +79,37 @@ index 79f13fe..52f2d8c 100644
          }
      }
  }
+diff --git a/engine/servo-script/dom/document/document.rs b/engine/servo-script/dom/document/document.rs
+index 4c70316..952894a 100644
+--- a/engine/servo-script/dom/document/document.rs
++++ b/engine/servo-script/dom/document/document.rs
+@@ -190,6 +190,7 @@ use crate::dom::globalscope::GlobalScope;
+ use crate::dom::hashchangeevent::HashChangeEvent;
+ use crate::dom::history::History;
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
++use crate::dom::html::form_controls::input_type::InputType;
+ use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
+ use crate::dom::html::htmlareaelement::HTMLAreaElement;
+ use crate::dom::html::htmlbaseelement::HTMLBaseElement;
+@@ -3586,6 +3587,18 @@ impl Document {
+     /// Added for Sanderling: the user has typed or chosen something, so this page is not dropped
+     /// from the history after a while.
+     pub(crate) fn note_edit(&self) {
++        // navegador-win7: numa tela de entrada não há o que perder, e a página que vem depois dela é a maior.
++        if !self.is_edited.get() &&
++            self.upcast::<Node>()
++                .traverse_preorder(ShadowIncluding::No)
++                .filter_map(DomRoot::downcast::<HTMLInputElement>)
++                .any(|input| {
++                    matches!(*input.input_type(), InputType::Password(_)) &&
++                        input.upcast::<Node>().is_being_rendered(None)
++                })
++        {
++            return;
++        }
+         if !self.is_edited.replace(true) && !self.window_detached() {
+             let _ = (self.window.as_global_scope().script_to_constellation_chan())
+                 .send(ScriptToConstellationMessage::EditedByUser);
 diff --git a/engine/servo-script/dom/window/window.rs b/engine/servo-script/dom/window/window.rs
 index 72f1b35..8e4ce09 100644
 --- a/engine/servo-script/dom/window/window.rs
@@ -126,10 +157,47 @@ index 72f1b35..8e4ce09 100644
              pending_images_for_rasterization: Default::default(),
              unminified_css_dir: DomRefCell::new(if unminify_css {
 diff --git a/engine/servo-script/event_loop/script_thread.rs b/engine/servo-script/event_loop/script_thread.rs
-index 3033b77..84a6bbc 100644
+index 3033b77..daa8087 100644
 --- a/engine/servo-script/event_loop/script_thread.rs
 +++ b/engine/servo-script/event_loop/script_thread.rs
-@@ -1492,10 +1492,8 @@ impl ScriptThread {
+@@ -531,6 +531,9 @@ pub struct ScriptThread {
+     /// Added for Sanderling: how many pages and frames were closed since the last garbage collection
+     /// by [`Self::keep_memory_low`].
+     closed_pages: Cell<usize>,
++
++    /// navegador-win7: desde quando há uma página que ainda não terminou de carregar.
++    loading_since: Cell<Option<Instant>>,
+     /// Added for Sanderling: whether many pages had gone away before the last collection. What was
+     /// still on its way then can have kept some of them.
+     has_to_look_again: Cell<bool>,
+@@ -1295,6 +1298,7 @@ impl ScriptThread {
+                     last_memory_check: Default::default(),
+                     memory_after_collection: Cell::new(usize::MAX),
+                     closed_pages: Default::default(),
++                    loading_since: Default::default(),
+                     has_to_look_again: Default::default(),
+                     next_collection: Default::default(),
+                     next_idle_collection: Default::default(),
+@@ -1428,6 +1432,18 @@ impl ScriptThread {
+     }
+ 
+     fn is_loading_a_page(&self) -> bool {
++        // navegador-win7: uma página à espera de algo que nunca chega ficaria para sempre sem limpeza.
++        const LONGEST: Duration = Duration::from_secs(20);
++        if !self.has_unfinished_page() {
++            self.loading_since.set(None);
++            return false;
++        }
++        let since = self.loading_since.get().unwrap_or_else(Instant::now);
++        self.loading_since.set(Some(since));
++        since.elapsed() < LONGEST
++    }
++
++    fn has_unfinished_page(&self) -> bool {
+         self.incomplete_loads
+             .borrow()
+             .iter()
+@@ -1492,10 +1508,8 @@ impl ScriptThread {
      /// Tidies up when the time that was set for it has come, and sets one when scripts have made
      /// much since the last time: extensions can work for seconds after their page has loaded.
      fn tidy_up_after_load(&self, cx: &mut JSContext) {
@@ -140,7 +208,7 @@ index 3033b77..84a6bbc 100644
          const SOON: Duration = Duration::from_secs(1);
          const LATER: Duration = Duration::from_secs(3);
  
-@@ -1505,7 +1503,9 @@ impl ScriptThread {
+@@ -1505,7 +1519,9 @@ impl ScriptThread {
              return;
          }
          if !self.needs_tidy_up.swap(false, Ordering::Relaxed) {
@@ -151,7 +219,7 @@ index 3033b77..84a6bbc 100644
                  !self.would_collecting_stop_a_game()
              {
                  self.schedule_tidy_up(heap, SOON);
-@@ -1529,6 +1529,7 @@ impl ScriptThread {
+@@ -1529,6 +1545,7 @@ impl ScriptThread {
          let is_second_look = self.is_second_look.take();
          if self.would_collecting_stop_a_game() &&
              !self.is_settling.get() &&
@@ -159,7 +227,7 @@ index 3033b77..84a6bbc 100644
              !self.has_to_look_again.get() &&
              self.closed_pages.get() < MAX_CLOSED_PAGES
          {
-@@ -1546,14 +1547,6 @@ impl ScriptThread {
+@@ -1546,14 +1563,6 @@ impl ScriptThread {
              self.is_second_look.set(is_second_look);
              return;
          }
@@ -174,7 +242,7 @@ index 3033b77..84a6bbc 100644
          let is_busy = heap > self.heap_at_timer.get().saturating_add(BUSY);
          if is_busy && self.times_put_off.get() < MOST_PUT_OFF {
              self.times_put_off.set(self.times_put_off.get() + 1);
-@@ -1565,6 +1558,8 @@ impl ScriptThread {
+@@ -1565,6 +1574,8 @@ impl ScriptThread {
          if !is_second_look {
              // Scripts can have been in the middle of something, and let go of what they held then
              // without making much that is new. An extension that unpacks its lists does this.
@@ -183,7 +251,30 @@ index 3033b77..84a6bbc 100644
              self.schedule_tidy_up(u32::MAX, LATER);
              self.is_second_look.set(true);
          }
-@@ -4374,6 +4369,11 @@ impl ScriptThread {
+@@ -1578,10 +1589,10 @@ impl ScriptThread {
+         const CHECK_AFTER: Duration = Duration::from_secs(1);
+         const MIN_GROWTH: usize = 64 * 1024 * 1024;
+         const MAX_GROWTH: usize = 128 * 1024 * 1024;
+-        const GROWTH_WHILE_LOADING: usize = 256 * 1024 * 1024;
++        const GROWTH_WHILE_LOADING: usize = 128 * 1024 * 1024;
+         /// A collection takes up to a quarter of a second, which can be seen while a page animates.
+-        const MAX_GROWTH_WHILE_ANIMATING: usize = 512 * 1024 * 1024;
+-        const GROWTH_IN_A_GAME: usize = 512 * 1024 * 1024;
++        const MAX_GROWTH_WHILE_ANIMATING: usize = 128 * 1024 * 1024;
++        const GROWTH_IN_A_GAME: usize = 128 * 1024 * 1024;
+ 
+         let now = Instant::now();
+         if self
+@@ -1619,7 +1630,7 @@ impl ScriptThread {
+             GROWTH_WHILE_LOADING
+         } else if self.would_collecting_stop_a_game() {
+             // The engine itself collects in time what scripts make for each frame.
+-            (lowest / 2).max(GROWTH_IN_A_GAME)
++            (lowest / 4).max(GROWTH_IN_A_GAME)
+         } else if is_animating {
+             (lowest / 6).clamp(MIN_GROWTH, MAX_GROWTH_WHILE_ANIMATING)
+         } else {
+@@ -4374,6 +4385,11 @@ impl ScriptThread {
          // Added for Sanderling: nobody waits for the rest of the page any more.
          Self::abort_page_fetch(pipeline_id);
          if let Some(document) = document {

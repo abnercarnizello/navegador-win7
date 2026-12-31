@@ -77,9 +77,21 @@ struct Janela {
     /// A faxina desenha a tela mais uma vez, e isso não pede outra.
     limpa_ate: Cell<Option<Instant>>,
     minimizada: Cell<bool>,
+    coberta: Cell<bool>,
+    /// Quando ver de novo se outra janela a cobre: enquanto ela desenha, ou para saber que voltou.
+    olhar: Cell<Option<Instant>>,
 }
 
 impl Janela {
+    /// Coberta por outra janela, a página não precisa animar. O winit só avisa disso fora do Windows.
+    fn ve_se_cobrem(&self) {
+        let coberta = !self.minimizada.get() && sistema::coberta(&self.window);
+        self.olhar.set(coberta.then(|| Instant::now() + Duration::from_millis(250)));
+        if self.coberta.replace(coberta) != coberta && !self.minimizada.get() {
+            if coberta { self.webview.hide() } else { self.webview.show() }
+        }
+    }
+
     /// Marca a faxina para quando a tela parar, ou para daqui a pouco se ela nunca para.
     fn mexeu(&self) {
         let agora = Instant::now();
@@ -95,7 +107,7 @@ const FOLGA: Duration = Duration::from_secs(3);
 /// Quanto a página de onde se saiu ainda fica inteira, para Voltar ser na hora. Com algo digitado, dez vezes isso.
 const GUARDA_PAGINA: Duration = Duration::from_secs(30);
 
-/// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar. Os endereços das páginas vão junto.
+/// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar. Sem os endereços das páginas.
 fn relatar_memoria(servo: &Servo) -> Option<Instant> {
     let arquivo = std::env::var_os("MOTOR_MEMORIA")?;
     thread_local!(static QUANDO: Cell<Option<Instant>> = const { Cell::new(None) });
@@ -103,10 +115,12 @@ fn relatar_memoria(servo: &Servo) -> Option<Instant> {
     let quando = QUANDO.get().unwrap_or(depois);
     QUANDO.set(Some(if quando <= agora { depois } else { quando }));
     if quando <= agora && let Ok(r) = GenericCallback::new(move |r: Result<profile_traits::mem::MemoryReportResult, _>| {
+        // As partes de uma página vêm com o endereço dela, que pode ter o número de um paciente.
+        let sem = |p: &str| if p.contains("://") || p.starts_with("url(") { "página".into() } else { p.to_owned() };
         let mut t = String::new();
         for p in r.into_iter().flat_map(|r| r.results) {
             t += &format!("## processo {} principal={}\n", p.pid, p.is_main_process);
-            p.reports.iter().for_each(|x| t += &format!("{}\t{:?}\t{}\n", x.size / 1024, x.kind, x.path.join("/")));
+            p.reports.iter().for_each(|x| t += &format!("{}\t{:?}\t{}\n", x.size / 1024, x.kind, x.path.iter().map(|p| sem(p)).collect::<Vec<_>>().join("/")));
         }
         let _ = std::fs::write(&arquivo, t);
     }) {
@@ -409,7 +423,7 @@ impl App {
         webview.set_focused(true);
         window.set_visible(true);
         window.focus_window();
-        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default(), limpa_ate: Default::default(), minimizada: Default::default() };
+        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default(), limpa_ate: Default::default(), minimizada: Default::default(), coberta: Default::default(), olhar: Default::default() };
         estado.janelas.borrow_mut().insert(window.id(), Rc::new(j));
         anotar("janela aberta");
     }
@@ -649,6 +663,9 @@ impl ApplicationHandler<Pedido> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         let Some(e) = &self.estado else { return };
         for j in e.janelas.borrow().values() {
+            if j.coberta.get() && j.olhar.get().is_some_and(|t| t <= Instant::now()) {
+                j.ve_se_cobrem();
+            }
             if j.faxina.get().is_some_and(|(t, _)| t <= Instant::now()) {
                 j.faxina.set(None);
                 j.limpa_ate.set(Some(Instant::now() + Duration::from_millis(500)));
@@ -662,8 +679,9 @@ impl ApplicationHandler<Pedido> for App {
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
         let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| Some(j.faxina.get()?.0)).min());
+        let olhar = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter(|j| j.coberta.get()).filter_map(|j| j.olhar.get()).min());
         let medida = self.estado.as_ref().and_then(|e| relatar_memoria(&e.servo));
-        let proxima = faxina.into_iter().chain(self.imprimir()).chain(medida).min();
+        let proxima = faxina.into_iter().chain(self.imprimir()).chain(medida).chain(olhar).min();
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -695,9 +713,14 @@ impl ApplicationHandler<Pedido> for App {
             WindowEvent::RedrawRequested => {
                 w.paint();
                 j.contexto.present();
+                if j.olhar.get().is_none_or(|t| t <= Instant::now()) {
+                    j.ve_se_cobrem();
+                    j.olhar.set(j.olhar.get().or(Some(Instant::now() + Duration::from_secs(1))));
+                }
             }
             WindowEvent::Resized(t) if t.width > 0 && t.height > 0 => {
                 if j.minimizada.replace(false) {
+                    j.coberta.set(false);
                     w.show();
                 }
                 w.resize(t)
@@ -705,14 +728,18 @@ impl ApplicationHandler<Pedido> for App {
             // Minimizar, no Windows, chega assim: a página não precisa animar.
             WindowEvent::Resized(_) if !j.minimizada.replace(true) => w.hide(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => w.set_hidpi_scale_factor(Scale::new(scale_factor as f32)),
-            WindowEvent::Focused(f) => w.set_focused(f),
+            WindowEvent::Focused(f) => {
+                w.set_focused(f);
+                j.ve_se_cobrem();
+            }
             // Janela minimizada ou coberta não precisa animar.
             WindowEvent::Occluded(coberta) => if coberta { w.hide() } else { w.show() },
             WindowEvent::ModifiersChanged(m) => e.modificadores.set(m.state()),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                let t = teclas::keyboard_event_from_winit(&event, e.modificadores.get());
-                let id = w.notify_input_event(InputEvent::Keyboard(t.clone()));
-                j.teclas.borrow_mut().insert(id, t);
+                for t in teclas::eventos(&event, e.modificadores.get()) {
+                    let id = w.notify_input_event(InputEvent::Keyboard(t.clone()));
+                    j.teclas.borrow_mut().insert(id, t);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = DevicePoint::new(position.x as f32, position.y as f32);
