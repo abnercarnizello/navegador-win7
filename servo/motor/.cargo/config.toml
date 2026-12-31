@@ -1,0 +1,3 @@
+# A parte do C da Microsoft que o Rust usa vai dentro do programa, sem DLL ao lado.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -16,13 +16,14 @@ path = "src/main.rs"
 [dependencies]
 euclid = "0.22"
 keyboard-types = "0.8.3"
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
-servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "harfrust", "js_jit"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+sanderling-crypto = { path = "base/crypto" }
+servo = { version = "=0.9.0", default-features = false, features = ["baked-in-resources", "harfrust", "js_jit", "multiprocess", "subtlecrypto", "webgl"] }
+servo-allocator = { version = "=0.9.0", features = ["use-sanderling-memory"] }
 url = "2"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(windows)'.dependencies]
-servo = { version = "=0.9.0", default-features = false, features = ["no-wgl"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem",
   "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory",
@@ -34,13 +35,50 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(not(windows))'.dependencies]
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
-# Quatro bibliotecas com mudanças pequenas para gastar menos memória; ../altera.sh as prepara a partir de ../alteracoes.
+# O Servo 0.9.0 com as peças em C e C++ trocadas por Rust, do Sanderling; ../altera.sh o prepara em base/.
 [patch.crates-io]
-servo-fonts = { path = "alterado/servo-fonts" }
-servo-paint = { path = "alterado/servo-paint" }
-servo-pixels = { path = "alterado/servo-pixels" }
-servo-script = { path = "alterado/servo-script" }
-stylo = { path = "alterado/stylo" }
+surfman = { path = "base/vendor/surfman" }
+regalloc2 = { path = "base/js/vendor/regalloc2" }
+servo = { path = "base/engine/servo" }
+servo-allocator = { path = "base/engine/servo-allocator" }
+servo-base = { path = "base/engine/servo-base" }
+servo-constellation = { path = "base/engine/servo-constellation" }
+servo-constellation-traits = { path = "base/engine/servo-constellation-traits" }
+servo-embedder-traits = { path = "base/engine/servo-embedder-traits" }
+servo-fonts = { path = "base/engine/servo-fonts" }
+servo-fonts-traits = { path = "base/engine/servo-fonts-traits" }
+servo-layout = { path = "base/engine/servo-layout" }
+servo-layout-api = { path = "base/engine/servo-layout-api" }
+servo-media-player = { path = "base/engine/servo-media-player" }
+servo-media-audio = { path = "base/engine/servo-media-audio" }
+servo-net = { path = "base/engine/servo-net" }
+servo-canvas = { path = "base/engine/servo-canvas" }
+servo-canvas-traits = { path = "base/engine/servo-canvas-traits" }
+servo-net-traits = { path = "base/engine/servo-net-traits" }
+servo-paint = { path = "base/engine/servo-paint" }
+webrender = { path = "base/engine/webrender" }
+wr_glyph_rasterizer = { path = "base/engine/wr-glyph-rasterizer" }
+servo-paint-api = { path = "base/engine/servo-paint-api" }
+servo-pixels = { path = "base/engine/servo-pixels" }
+servo-script = { path = "base/engine/servo-script" }
+servo-script-bindings = { path = "base/engine/servo-script-bindings" }
+servo-script-traits = { path = "base/engine/servo-script-traits" }
+servo-storage = { path = "base/engine/servo-storage" }
+servo-storage-traits = { path = "base/engine/servo-storage-traits" }
+fontsan = { path = "base/engine/fontsan" }
+servo-url = { path = "base/engine/servo-url" }
+mozjs = { path = "base/js/servo/mozjs" }
+ipc-channel = { path = "base/engine/ipc-channel" }
+servo-webgl = { path = "base/engine/servo-webgl" }
+image-webp = { path = "base/engine/image-webp" }
+resvg = { path = "base/engine/resvg" }
+tiny-skia = { path = "base/engine/tiny-skia" }
+taffy = { path = "base/engine/taffy" }
+selectors = { path = "base/engine/selectors" }
+stylo = { path = "base/engine/stylo" }
+stylo_atoms = { path = "base/engine/stylo_atoms" }
+stylo_malloc_size_of = { path = "base/engine/stylo_malloc_size_of" }
+
 
 [profile.release]
 opt-level = 2

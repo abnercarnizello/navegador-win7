@@ -1,13 +1,9 @@
 #!/bin/bash
-# Baixa do crates.io as bibliotecas alteradas, confere e aplica alteracoes/*.patch em motor/alterado/. Rodar antes do cargo.
+# Traz a base do motor (o Servo 0.9.0 do Sanderling, já sem C nem C++), no commit fixo abaixo, e aplica alteracoes/*.patch. Rodar antes do cargo.
 set -euo pipefail
 cd "$(dirname "$0")"
-rm -rf motor/alterado; mkdir -p motor/alterado
-while read -r soma nome versao; do
-  a=$(mktemp)
-  curl -fsSL --retry 3 -o "$a" "https://static.crates.io/crates/$nome/$nome-$versao.crate"
-  echo "$soma  $a" | sha256sum -c --quiet
-  tar -xzf "$a" -C motor/alterado; mv "motor/alterado/$nome-$versao" "motor/alterado/$nome"
-  patch -s -p1 -d "motor/alterado/$nome" < "alteracoes/$nome.patch"
-  rm -f "$a"
-done < alteracoes/SOMAS
+COMMIT=ec34efeeb6f1f73e58e14a9e04446cfe224be10f
+rm -rf motor/base; git init -q motor/base
+git -C motor/base fetch -q --depth 1 "${BASE:-https://github.com/sanderlingbrowser/sanderling}" "$COMMIT"
+git -C motor/base checkout -q FETCH_HEAD
+shopt -s nullglob; for p in alteracoes/*.patch; do git -C motor/base apply "$PWD/$p"; done

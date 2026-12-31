@@ -9,10 +9,9 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod flash;
 mod sistema;
 mod teclas;
-#[cfg(windows)]
-mod win7;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -40,8 +39,6 @@ const MARCA: &str = "\u{1}html\u{1}";
 /// Recados do pagina.js ao motor, por prompt(), que é síncrono: ler o guardado, guardar, baixar.
 const LE: &str = "\u{1}le\u{1}";
 const GUARDA: &str = "\u{1}guarda\u{1}";
-/// Pedido ao servo-script alterado: coleta que compacta. Só este programa consegue fazer.
-const COMPACTAR: &str = "\u{1}compactar\u{1}";
 const BAIXA: &str = "\u{1}baixa\u{1}";
 
 enum Pedido {
@@ -68,8 +65,8 @@ struct Janela {
     mouse: Cell<DevicePoint>,
     teclas: RefCell<HashMap<InputEventId, KeyboardEvent>>,
     /// Quando devolver a memória que a página já não usa: a coleta para a página por um instante, então espera uma folga.
-    /// Quando compactar, e se falta a segunda passada: a primeira manda comprimir os scripts, a segunda solta o original.
-    faxina: Cell<Option<(Instant, bool)>>,
+    /// Quando devolver ao sistema a memória que só serviu para desenhar a página.
+    faxina: Cell<Option<Instant>>,
 }
 
 /// O que o Servo avisa no meio do trabalho dele fica guardado e é feito depois: menus e caixas do Windows têm laço de
@@ -143,7 +140,7 @@ impl WebViewDelegate for Delegado {
 
     fn notify_load_status_changed(&self, w: WebView, s: LoadStatus) {
         let (LoadStatus::Complete, Some(j), Some(e)) = (s, self.janela(&w), self.estado()) else { return };
-        j.faxina.set(Some((Instant::now() + Duration::from_secs(5), true)));
+        j.faxina.set(Some(Instant::now() + Duration::from_secs(5)));
         // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
         e.servo.network_manager().clear_cache();
     }
@@ -255,10 +252,16 @@ impl App {
                 Err(_) => prefs = antes,
             }
         }
+        let mut protocolos = servo::protocol_handler::ProtocolRegistry::default();
+        let pasta = std::env::current_exe().unwrap_or_default().with_file_name("flash");
+        if pasta.join("ruffle.js").exists() {
+            let _ = protocolos.register("flash", flash::Flash(pasta));
+        }
         let servo = ServoBuilder::default()
             .opts(opts)
             .preferences(prefs)
             .event_loop_waker(Box::new(self.despertador.clone()))
+            .protocol_registry(protocolos)
             .build();
         servo.setup_logging();
         let conteudo = Rc::new(UserContentManager::new(&servo));
@@ -512,16 +515,16 @@ impl ApplicationHandler<Pedido> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         let Some(e) = &self.estado else { return };
         for j in e.janelas.borrow().values() {
-            let agora = Instant::now();
-            if let Some((_, falta)) = j.faxina.get().filter(|f| f.0 <= agora) {
-                j.faxina.set(falta.then(|| (agora + Duration::from_secs(5), false)));
-                j.webview.evaluate_javascript(COMPACTAR, |_| {});
+            if j.faxina.get().is_some_and(|t| t <= Instant::now()) {
+                j.faxina.set(None);
+                e.servo.release_render_targets();
+                servo_allocator::release_memory();
             }
         }
     }
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
-        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).map(|f| f.0).min());
+        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -537,7 +540,7 @@ impl ApplicationHandler<Pedido> for App {
         let Some(j) = e.janelas.borrow().get(&id).cloned() else { return };
         let w = &j.webview;
         if matches!(evento, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) {
-            j.faxina.set(Some((Instant::now() + Duration::from_secs(30), true)));
+            j.faxina.set(Some(Instant::now() + Duration::from_secs(30)));
         }
         match evento {
             WindowEvent::CloseRequested => return self.fechar(laco, id),
@@ -624,6 +627,7 @@ fn argumento(nome: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    servo_allocator::save_memory();
     let (Some(perfil), Some(endereco)) = (argumento("--user-data-dir="), argumento("--app=").and_then(|a| a.into_os_string().into_string().ok())) else {
         return sistema::erro("Este programa é aberto pela barra: use o Navegador.exe.");
     };
@@ -640,7 +644,7 @@ fn main() {
         anotar(&format!("pânico em {:?}: {i}", std::thread::current().name()));
         padrao(i);
     }));
-    rustls::crypto::aws_lc_rs::default_provider().install_default().expect("criptografia");
+    sanderling_crypto::provider().install_default().expect("criptografia");
     let mut app = App { perfil, primeiro: Some(endereco), despertador: Despertador(laco.create_proxy()), estado: None };
     if let Err(e) = laco.run_app(&mut app) {
         falhar(&format!("O motor parou: {e}"));
