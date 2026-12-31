@@ -227,13 +227,20 @@ impl App {
             // Dois núcleos e 2 GB: menos linhas de layout e memória devolvida cedo.
             layout_threads: 1,
             js_mem_gc_compacting_enabled: true,
-            network_http_cache_size: 500,
+            network_http_cache_size: 100,
             network_local_directory_listing_enabled: false,
             ..Default::default()
         };
-        if self.perfil.join("certificados-proprios").exists() {
-            // Saída para um Windows 7 com a lista de certificados velha: usa a lista da Mozilla, embutida.
-            prefs.network_use_webpki_roots = true;
+        // Ajustes sem compilar de novo: linhas "nome = valor" com as preferências do Servo. Num Windows 7 com a lista de
+        // certificados velha, "network_use_webpki_roots = true" usa a da Mozilla, embutida.
+        for l in std::fs::read_to_string(self.perfil.join("motor-rust.ini")).unwrap_or_default().lines() {
+            let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim().to_string(), PrefValue::from_booleanish_str(v.trim()))) else { continue };
+            // Nome ou tipo errado causa pânico no Servo: fica o que estava.
+            let antes = prefs.clone();
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { prefs.set_value(&k, v); prefs })) {
+                Ok(novas) => { anotar(&format!("ajuste: {}", l.trim())); prefs = novas }
+                Err(_) => prefs = antes,
+            }
         }
         let servo = ServoBuilder::default()
             .opts(opts)
