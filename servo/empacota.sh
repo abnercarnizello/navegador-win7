@@ -2,7 +2,7 @@
 # Junta o motor e as DLLs que ele leva ao lado. Uso, no Git Bash do Windows: empacota.sh <pasta target/release> <saída>
 set -euo pipefail
 rel=$1 saida=$2; mkdir -p "$saida"
-cp "$rel/motor-rust.exe" "$saida/"
+cp "$rel/chrome.exe" "$saida/"
 for d in libEGL libGLESv2; do cp "$(find "$rel/build" -name $d.dll | head -1)" "$saida/"; done
 kits="/c/Program Files (x86)/Windows Kits/10/Redist"
 # O 7 sem atualizações não tem a UCRT nem o compilador de sombreadores: vão as cópias redistribuíveis da Microsoft.

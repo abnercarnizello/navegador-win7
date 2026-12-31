@@ -6,6 +6,11 @@ license = "MPL-2.0"
 description = "Motor de páginas em Rust (Servo) para a barra do navegador-win7"
 publish = false
 
+# O nome e os argumentos são os do Chromium: a barra acha e abre este motor sem mudar nada nela.
+[[bin]]
+name = "chrome"
+path = "src/main.rs"
+
 [workspace]
 
 [dependencies]

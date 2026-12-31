@@ -4,8 +4,8 @@
 
 //! Motor de páginas em Rust: o Servo com uma janela por endereço, tudo num processo só.
 //!
-//! Uso: motor-rust <pasta do perfil> <endereço>
-//! Se já houver um rodando com o mesmo perfil, ele recebe o endereço e este termina.
+//! Uso: chrome --user-data-dir=<pasta do perfil> --app=<endereço>
+//! São os argumentos que a barra passa ao Chromium; os outros são ignorados. Se já houver um rodando com o mesmo perfil, ele recebe o endereço e este termina.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -17,7 +17,7 @@ mod win7;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use euclid::Scale;
@@ -491,8 +491,7 @@ thread_local!(static AVISAR: Cell<bool> = const { Cell::new(true) });
 fn anotar(texto: &str) {
     static ARQUIVO: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
     let f = ARQUIVO.get_or_init(|| {
-        let pasta = PathBuf::from(std::env::args_os().nth(1)?);
-        std::fs::File::create(pasta.join("motor-rust.txt")).ok().map(Into::into)
+        std::fs::File::create(argumento("--user-data-dir=")?.join("motor-rust.txt")).ok().map(Into::into)
     });
     if let Some(Ok(mut f)) = f.as_ref().map(|f| f.lock()) {
         let _ = writeln!(f, "{texto}");
@@ -506,12 +505,16 @@ fn falhar(texto: &str) {
     }
 }
 
+/// Valor de um `--nome=valor`.
+fn argumento(nome: &str) -> Option<PathBuf> {
+    std::env::args_os().skip(1).find_map(|a| Some(a.to_str()?.strip_prefix(nome)?.into()))
+}
+
 fn main() {
-    let mut args = std::env::args_os().skip(1);
-    let (Some(perfil), Some(endereco)) = (args.next(), args.next().and_then(|a| a.into_string().ok())) else {
+    let (Some(perfil), Some(endereco)) = (argumento("--user-data-dir="), argumento("--app=").and_then(|a| a.into_os_string().into_string().ok())) else {
         return sistema::erro("Este programa é aberto pela barra: use o Navegador.exe.");
     };
-    let perfil = std::path::absolute(&perfil).unwrap_or_else(|_| Path::new(&perfil).into());
+    let perfil = std::path::absolute(&perfil).unwrap_or(perfil);
     let laco = EventLoop::<Pedido>::with_user_event().build().expect("laço de eventos");
     let proxy = laco.create_proxy();
     if !sistema::primeiro(&perfil, &endereco, move |u| drop(proxy.send_event(Pedido::Abre(u)))) {
