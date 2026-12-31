@@ -1,0 +1,51 @@
+# O Servo oficial, sem mudança, abre as páginas? Roda num Windows comum, antes de qualquer porte para o 7.
+name: servo-abre
+on:
+  push:
+    branches: [servo]
+    paths: ['servo/abre.py', '.github/workflows/servo-abre.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  SERVO: v0.9.0
+  PYTHONUTF8: "1"
+jobs:
+  abre:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Baixa o Servo oficial
+        shell: bash
+        run: |
+          curl -fsSLo servo.zip "https://github.com/servo/servo/releases/download/$SERVO/servo-x86_64-windows-msvc.zip"
+          sha256sum servo.zip
+          7z x servo.zip -omotor -y > /dev/null; ls motor/servo/servoshell.exe
+          mkdir saida
+      - name: Páginas
+        shell: bash
+        run: |
+          S=motor/servo/servoshell.exe
+          python -m http.server 8766 --bind 127.0.0.1 &
+          sleep 1
+          PORTA=7001 timeout 120 python servo/abre.py $S https://amigoapp.com.br/ saida/amigo 30 > saida/amigo.txt 2>&1 &
+          PORTA=7002 timeout 120 python servo/abre.py $S https://amigoapp.com.br/ saida/amigo-exp 30 --enable-experimental-web-platform-features > saida/amigo-exp.txt 2>&1 &
+          PORTA=7003 timeout 120 python servo/abre.py $S http://127.0.0.1:8766/testes/Gerador_teste.html saida/gerador 4 > saida/gerador.txt 2>&1 &
+          "/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --window-size=1280,900 --virtual-time-budget=25000 --screenshot="$(cygpath -w "$PWD/saida/amigo-chrome.png")" https://amigoapp.com.br/ > saida/chrome.txt 2>&1 || true
+          sleep 45
+          for f in amigo amigo-exp gerador chrome; do echo "===== $f"; cat saida/$f.txt; done
+      - name: Memória com as duas páginas
+        shell: bash
+        run: |
+          python -m http.server 8767 --bind 127.0.0.1 &
+          sleep 1
+          PORTA=7004 SEGUNDA=http://127.0.0.1:8767/testes/Gerador_teste.html MEDIR=./ferramentas/motores.ps1 timeout 200 \
+            python servo/abre.py motor/servo/servoshell.exe http://127.0.0.1:8767/bench/agenda.html saida/memoria 5 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: servo-abre
+          path: saida
