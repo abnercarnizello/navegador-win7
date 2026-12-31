@@ -1,0 +1,22 @@
+# De onde vem a memória na página de entrada, que é pública: o relatório do próprio Servo.
+name: servo-memoria
+on:
+  push:
+    branches: [servo]
+    paths: ['servo/relatorio.py', '.github/workflows/servo-memoria.yml']
+permissions:
+  contents: read
+jobs:
+  relatorio:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          curl -fsSLo servo.zip https://github.com/servo/servo/releases/download/v0.9.0/servo-x86_64-windows-msvc.zip
+          7z x servo.zip -omotor -y > /dev/null
+          python servo/relatorio.py motor/servo/servoshell.exe https://amigoapp.com.br/ 35 | cut -c1-220
