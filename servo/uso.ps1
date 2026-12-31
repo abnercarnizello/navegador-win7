@@ -59,10 +59,9 @@ if (-not $SoMede) {
     $p = Abre 'teclas.html'; Start-Sleep 12; $p.Refresh(); $h = $p.MainWindowHandle
     $r = [int[]]::new(4); $null = [T]::GetWindowRect($h, $r)
     $null = [T]::PostMessageW($h, 0x50, 0, $br); Start-Sleep 1
-    foreach ($y in 0.3, 0.8) {
-        $null = [T]::SetCursorPos(($r[0] + $r[2]) / 2, $r[1] + ($r[3] - $r[1]) * $y); [T]::mouse_event(2, 0, 0, 0, 0); [T]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 1
-        Digita { Start-Sleep -Milliseconds 60 }; Start-Sleep 1
-    }
+    $null = [T]::SetCursorPos(($r[0] + $r[2]) / 2, $r[1] + ($r[3] - $r[1]) * 0.3); [T]::mouse_event(2, 0, 0, 0, 0); [T]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 1
+    Digita { Start-Sleep -Milliseconds 60 }; [T]::Tecla(0x0F, $false); Start-Sleep 1 # Tab, para o de senha
+    Digita { Start-Sleep -Milliseconds 60 }; Start-Sleep 1
     $p.Refresh(); $titulo = $p.MainWindowTitle -replace '^Teclas '
     $i = 0
     foreach ($c in 'comum', 'senha') {
