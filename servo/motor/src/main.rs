@@ -72,10 +72,28 @@ struct Janela {
     webview: WebView,
     mouse: Cell<DevicePoint>,
     teclas: RefCell<HashMap<InputEventId, KeyboardEvent>>,
-    /// Quando devolver a memória que a página já não usa: a coleta para a página por um instante, então espera uma folga.
-    /// Quando devolver ao sistema a memória que só serviu para desenhar a página.
-    faxina: Cell<Option<Instant>>,
+    /// Quando devolver ao sistema a memória que só serviu para desenhar a página, e desde quando isso espera uma folga.
+    faxina: Cell<Option<(Instant, Instant)>>,
+    /// A faxina desenha a tela mais uma vez, e isso não pede outra.
+    limpa_ate: Cell<Option<Instant>>,
+    minimizada: Cell<bool>,
 }
+
+impl Janela {
+    /// Marca a faxina para quando a tela parar, ou para daqui a pouco se ela nunca para.
+    fn mexeu(&self) {
+        let agora = Instant::now();
+        if self.limpa_ate.get().is_none_or(|t| t < agora) {
+            let desde = self.faxina.get().map_or(agora, |(_, desde)| desde);
+            self.faxina.set(Some(((agora + FOLGA).min(desde + 10 * FOLGA), desde)));
+        }
+    }
+}
+
+/// Quanto a tela tem de ficar parada para a faxina.
+const FOLGA: Duration = Duration::from_secs(3);
+/// Quanto a página de onde se saiu ainda fica inteira, para Voltar ser na hora. Com algo digitado, dez vezes isso.
+const GUARDA_PAGINA: Duration = Duration::from_secs(30);
 
 /// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar. Os endereços das páginas vão junto.
 fn relatar_memoria(servo: &Servo) -> Option<Instant> {
@@ -140,6 +158,7 @@ impl Delegado {
 impl WebViewDelegate for Delegado {
     fn notify_new_frame_ready(&self, w: WebView) {
         if let Some(j) = self.janela(&w) {
+            j.mexeu();
             j.window.request_redraw();
         }
     }
@@ -168,10 +187,9 @@ impl WebViewDelegate for Delegado {
     }
 
     fn notify_load_status_changed(&self, w: WebView, s: LoadStatus) {
-        let (LoadStatus::Complete, Some(j), Some(e)) = (s, self.janela(&w), self.estado()) else { return };
-        j.faxina.set(Some(Instant::now() + Duration::from_secs(5)));
-        // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
-        e.servo.network_manager().clear_cache();
+        if let (LoadStatus::Complete, Some(j)) = (s, self.janela(&w)) {
+            j.mexeu();
+        }
     }
 
     fn notify_closed(&self, w: WebView) {
@@ -312,6 +330,7 @@ impl App {
             session_history_max_length: 1,
             // Dois núcleos e 2 GB: menos linhas de layout e memória devolvida cedo.
             layout_threads: 1,
+            thread_pool_async_runtime_workers_max: 2,
             js_mem_gc_compacting_enabled: true,
             network_http_cache_size: 100,
             network_local_directory_listing_enabled: false,
@@ -340,6 +359,8 @@ impl App {
             .protocol_registry(protocolos)
             .build();
         servo.setup_logging();
+        servo.keep_left_pages_for(GUARDA_PAGINA);
+        servo_allocator::give_back_while_resting();
         let conteudo = Rc::new(UserContentManager::new(&servo));
         conteudo.add_script(Rc::new(UserScript::new(PAGINA_JS.into(), None)));
         let e = Rc::new(Estado {
@@ -361,7 +382,13 @@ impl App {
         };
         let contexto = {
             let (Ok(tela), Ok(j)) = (laco.display_handle(), window.window_handle()) else { return };
-            match WindowRenderingContext::new(tela, j, tamanho(&window)) {
+            // As janelas desenham com o mesmo contexto de vídeo: um para cada custava uns 30 MB.
+            let outra = self.estado.as_ref().and_then(|e| Some(e.janelas.borrow().values().next()?.contexto.clone()));
+            let contexto = match outra {
+                Some(c) => c.new_beside(j, tamanho(&window)),
+                None => WindowRenderingContext::new(tela, j, tamanho(&window)),
+            };
+            match contexto {
                 Ok(c) => Rc::new(c),
                 Err(e) => return falhar(&format!("O vídeo deste PC não aceitou o motor: {e:?}")),
             }
@@ -382,7 +409,7 @@ impl App {
         webview.set_focused(true);
         window.set_visible(true);
         window.focus_window();
-        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default() };
+        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default(), limpa_ate: Default::default(), minimizada: Default::default() };
         estado.janelas.borrow_mut().insert(window.id(), Rc::new(j));
         anotar("janela aberta");
     }
@@ -622,8 +649,11 @@ impl ApplicationHandler<Pedido> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         let Some(e) = &self.estado else { return };
         for j in e.janelas.borrow().values() {
-            if j.faxina.get().is_some_and(|t| t <= Instant::now()) {
+            if j.faxina.get().is_some_and(|(t, _)| t <= Instant::now()) {
                 j.faxina.set(None);
+                j.limpa_ate.set(Some(Instant::now() + Duration::from_millis(500)));
+                // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
+                e.servo.network_manager().clear_cache();
                 e.servo.release_render_targets();
                 servo_allocator::release_memory();
             }
@@ -631,7 +661,7 @@ impl ApplicationHandler<Pedido> for App {
     }
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
-        let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
+        let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| Some(j.faxina.get()?.0)).min());
         let medida = self.estado.as_ref().and_then(|e| relatar_memoria(&e.servo));
         let proxima = faxina.into_iter().chain(self.imprimir()).chain(medida).min();
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
@@ -660,16 +690,20 @@ impl ApplicationHandler<Pedido> for App {
         let Some(e) = self.estado.clone() else { return };
         let Some(j) = e.janelas.borrow().get(&id).cloned() else { return };
         let w = &j.webview;
-        if matches!(evento, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) {
-            j.faxina.set(Some(Instant::now() + Duration::from_secs(30)));
-        }
         match evento {
             WindowEvent::CloseRequested => return self.fechar(laco, id),
             WindowEvent::RedrawRequested => {
                 w.paint();
                 j.contexto.present();
             }
-            WindowEvent::Resized(t) if t.width > 0 && t.height > 0 => w.resize(t),
+            WindowEvent::Resized(t) if t.width > 0 && t.height > 0 => {
+                if j.minimizada.replace(false) {
+                    w.show();
+                }
+                w.resize(t)
+            }
+            // Minimizar, no Windows, chega assim: a página não precisa animar.
+            WindowEvent::Resized(_) if !j.minimizada.replace(true) => w.hide(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => w.set_hidpi_scale_factor(Scale::new(scale_factor as f32)),
             WindowEvent::Focused(f) => w.set_focused(f),
             // Janela minimizada ou coberta não precisa animar.

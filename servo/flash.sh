@@ -16,6 +16,9 @@ sed -i '\#^source = "git+https://github.com/ruffle-rs/rust-flash-lso#d' Cargo.lo
 rustup target add wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
 cd web; npm ci --ignore-scripts
+# Menos memória na página: os nomes das funções só servem para depurar, e o código ligado de uma vez sai menor.
+sed -i 's/\["--omit-default-module-path"\]/["--omit-default-module-path", "--remove-name-section", "--remove-producers-section"]/' packages/core/tools/build_wasm.ts
+export CARGO_PROFILE_WEB_WASM_EXTENSIONS_LTO=fat CARGO_PROFILE_WEB_WASM_EXTENSIONS_CODEGEN_UNITS=1
 npm run build --workspace=ruffle-core; npm run build --workspace=ruffle-selfhosted
 cp packages/selfhosted/dist/{ruffle.js,*.wasm,LICENSE_*} "$saida/"
 # A tela de teste, com as mesmas mensagens do Flex; o servidor dela está em ruffle/teste.

@@ -1,2 +1,0 @@
-750a751
->     { let d = std::env::var("DIAG_HEAP").unwrap_or("/tmp/heap/c".into()); let _ = std::fs::copy("/proc/self/maps", format!("{d}.maps.{}", std::process::id())); std::thread::spawn(move || { loop { std::thread::sleep(Duration::from_secs(15)); let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{d}.{}", std::process::id())).unwrap()); servo_allocator::dump_unmeasured(&mut f); } }); }

@@ -7498,6 +7498,7 @@ dependencies = [
  "sanderling-store",
  "serde",
  "serde_json",
+ "servo-allocator",
  "servo-base",
  "servo-config",
  "servo-embedder-traits",

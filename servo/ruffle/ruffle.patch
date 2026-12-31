@@ -248,6 +248,372 @@ index dffe5e0c..60bff14d 100644
                  let (extra, amf) = decoder
                      .parse_single_element(bytes)
                      .map_err(|_| "Error: Invalid object")?;
+diff --git a/core/src/avm2/object/class_object.rs b/core/src/avm2/object/class_object.rs
+index a9ed61c7..12c05969 100644
+--- a/core/src/avm2/object/class_object.rs
++++ b/core/src/avm2/object/class_object.rs
+@@ -212,12 +212,12 @@ impl<'gc> ClassObject<'gc> {
+         let mc = activation.gc();
+         let class = self.inner_class_definition();
+ 
+-        let vtable = VTable::new_with_interface_properties(
++        let vtable = VTable::for_class_object(
+             class,
+             self.superclass_object(),
+-            Some(self.instance_scope()),
++            self.instance_scope(),
+             self.superclass_object().map(|cls| cls.instance_vtable()),
+-            activation.context,
++            mc,
+         );
+         // If the vtable weren't valid, creation of the `Class` would have
+         // thrown an error.
+diff --git a/core/src/avm2/property.rs b/core/src/avm2/property.rs
+index 34403555..72335ceb 100644
+--- a/core/src/avm2/property.rs
++++ b/core/src/avm2/property.rs
+@@ -11,7 +11,7 @@ use ruffle_macros::istr;
+ 
+ use super::class::Class;
+ 
+-#[derive(Debug, Collect, Clone, Copy)]
++#[derive(Debug, Collect, Clone, Copy, PartialEq)]
+ #[collect(no_drop)]
+ pub enum Property {
+     Virtual {
+diff --git a/core/src/avm2/property_map.rs b/core/src/avm2/property_map.rs
+index 121b4da5..9a216f0d 100644
+--- a/core/src/avm2/property_map.rs
++++ b/core/src/avm2/property_map.rs
+@@ -40,6 +40,10 @@ impl<'gc, V> PropertyMap<'gc, V> {
+         Self(Default::default())
+     }
+ 
++    pub fn shrink_to_fit(&mut self) {
++        self.0.shrink_to_fit();
++    }
++
+     pub fn get(&self, name: QName<'gc>) -> Option<&V> {
+         self.0.get(&name.local_name()).iter().find_map(|v| {
+             v.iter()
+diff --git a/core/src/avm2/vtable.rs b/core/src/avm2/vtable.rs
+index 64e42c5d..996a8d07 100644
+--- a/core/src/avm2/vtable.rs
++++ b/core/src/avm2/vtable.rs
+@@ -20,14 +20,60 @@ use std::collections::HashMap;
+ #[collect(no_drop)]
+ pub struct VTable<'gc>(Gc<'gc, VTableData<'gc>>);
+ 
+-#[derive(Collect, Default)]
++/// The traits of a class: its own, and through `parent` those of the class it extends.
++#[derive(Collect)]
++#[collect(no_drop)]
++pub struct Traits<'gc> {
++    own: PropertyMap<'gc, Property>,
++    parent: Option<Gc<'gc, Traits<'gc>>>,
++}
++
++impl<'gc> Traits<'gc> {
++    fn levels(&self) -> impl Iterator<Item = &PropertyMap<'gc, Property>> {
++        std::iter::successors(Some(self), |t| t.parent.as_deref()).map(|t| &t.own)
++    }
++
++    pub fn get(&self, name: QName<'gc>) -> Option<&Property> {
++        self.levels().find_map(|own| own.get(name))
++    }
++
++    pub fn get_for_multiname(&self, name: &Multiname<'gc>) -> Option<&Property> {
++        self.levels().find_map(|own| own.get_for_multiname(name))
++    }
++
++    pub fn get_with_ns_for_multiname(
++        &self,
++        name: &Multiname<'gc>,
++    ) -> Option<(Namespace<'gc>, &Property)> {
++        self.levels().find_map(|own| own.get_with_ns_for_multiname(name))
++    }
++
++    /// All traits; one that a subclass has again comes once.
++    pub fn iter(&self) -> impl Iterator<Item = (AvmString<'gc>, Namespace<'gc>, &Property)> {
++        self.levels().enumerate().flat_map(move |(i, own)| {
++            own.iter().filter(move |(name, ns, _)| {
++                !self
++                    .levels()
++                    .take(i)
++                    .any(|below| below.contains_key(QName::new(*ns, *name)))
++            })
++        })
++    }
++
++    fn insert(&mut self, name: QName<'gc>, value: Property) {
++        self.own.insert(name, value);
++    }
++}
++
++#[derive(Collect)]
+ #[collect(no_drop)]
+ struct VTableData<'gc> {
+     scope: Option<ScopeChain<'gc>>,
+ 
+     protected_namespace: Option<Namespace<'gc>>,
+ 
+-    resolved_traits: PropertyMap<'gc, Property>,
++    /// Shared by the vtable of a class and that of its class object.
++    resolved_traits: Gc<'gc, Traits<'gc>>,
+ 
+     /// Use hashmaps for the metadata tables because metadata will rarely be present on traits
+     slot_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
+@@ -72,7 +118,18 @@ impl<'gc> ClassBoundMethod<'gc> {
+ 
+ impl<'gc> VTable<'gc> {
+     pub fn empty(mc: &Mutation<'gc>) -> Self {
+-        VTable(Gc::new(mc, VTableData::default()))
++        VTable(Gc::new(
++            mc,
++            VTableData {
++                scope: None,
++                protected_namespace: None,
++                resolved_traits: Gc::new(mc, Traits { own: PropertyMap::new(), parent: None }),
++                slot_metadata_table: HashMap::new(),
++                disp_metadata_table: HashMap::new(),
++                slot_table: Box::new([]),
++                method_table: Box::new([]),
++            },
++        ))
+     }
+ 
+     /// Builds a new vtable by calculating the flattened list of instance traits
+@@ -84,13 +141,13 @@ impl<'gc> VTable<'gc> {
+         superclass_vtable: Option<Self>,
+         mc: &Mutation<'gc>,
+     ) -> Result<Self, VTableInitError> {
+-        let this = Self::init_vtable(
++        let (traits, this) = Self::init_vtable(
+             defining_class_def,
+             super_class_obj,
+             scope,
+             superclass_vtable,
+         )?;
+-        Ok(VTable(Gc::new(mc, this)))
++        Ok(this.finish(traits, mc))
+     }
+ 
+     /// Like `VTable::new`, but also copies properties from the defining class' interfaces.
+@@ -101,19 +158,31 @@ impl<'gc> VTable<'gc> {
+         superclass_vtable: Option<Self>,
+         context: &UpdateContext<'gc>,
+     ) -> Result<Self, VTableInitError> {
+-        let mut this = Self::init_vtable(
++        let (mut traits, this) = Self::init_vtable(
+             defining_class_def,
+             super_class_obj,
+             scope,
+             superclass_vtable,
+         )?;
+-        Self::copy_interface_properties(&mut this, defining_class_def, context);
++        Self::copy_interface_properties(&mut traits, defining_class_def, context);
+ 
+-        Ok(VTable(Gc::new(context.gc(), this)))
++        Ok(this.finish(traits, context.gc()))
+     }
+ 
+-    pub fn resolved_traits(self) -> &'gc PropertyMap<'gc, Property> {
+-        &Gc::as_ref(self.0).resolved_traits
++    /// The vtable for instances of a class object: as that of its class, but for scopes and superclass objects.
++    pub fn for_class_object(
++        class: Class<'gc>,
++        super_class_obj: Option<ClassObject<'gc>>,
++        scope: ScopeChain<'gc>,
++        superclass_vtable: Option<Self>,
++        mc: &Mutation<'gc>,
++    ) -> Result<Self, VTableInitError> {
++        let (_, this) = Self::init_vtable(class, super_class_obj, Some(scope), superclass_vtable)?;
++        Ok(this.with(class.vtable().0.resolved_traits, mc))
++    }
++
++    pub fn resolved_traits(self) -> &'gc Traits<'gc> {
++        Gc::as_ref(Gc::as_ref(self.0).resolved_traits)
+     }
+ 
+     pub fn get_metadata_for_slot(self, slot_id: usize) -> Option<&'gc [Metadata<'gc>]> {
+@@ -218,7 +287,7 @@ impl<'gc> VTable<'gc> {
+         super_class_obj: Option<ClassObject<'gc>>,
+         scope: Option<ScopeChain<'gc>>,
+         superclass_vtable: Option<Self>,
+-    ) -> Result<VTableData<'gc>, VTableInitError> {
++    ) -> Result<(Traits<'gc>, Parts<'gc>), VTableInitError> {
+         // Let's talk about slot_ids and disp_ids.
+         // Specification is one thing, but reality is another.
+ 
+@@ -270,7 +339,10 @@ impl<'gc> VTable<'gc> {
+         // so long-term it's still something we should verify.
+         // (and it's far from the only verification check we lack anyway)
+ 
+-        let mut resolved_traits = PropertyMap::new();
++        let mut resolved_traits = Traits {
++            own: PropertyMap::new(),
++            parent: superclass_vtable.map(|v| v.0.resolved_traits),
++        };
+         let mut slot_metadata_table = HashMap::new();
+         let mut disp_metadata_table = HashMap::new();
+         let mut slot_table = Vec::new();
+@@ -284,7 +356,6 @@ impl<'gc> VTable<'gc> {
+         let mut force_auto_assign_slots = false;
+ 
+         if let Some(superclass_vtable) = superclass_vtable {
+-            resolved_traits = superclass_vtable.resolved_traits().clone();
+             slot_metadata_table = superclass_vtable.0.slot_metadata_table.clone();
+             disp_metadata_table = superclass_vtable.0.disp_metadata_table.clone();
+             slot_table.extend_from_slice(&superclass_vtable.0.slot_table);
+@@ -331,13 +402,13 @@ impl<'gc> VTable<'gc> {
+                         scope: Lock::new(scope),
+                         method: *method,
+                     };
+-                    match resolved_traits.get(trait_data.name()) {
++                    match resolved_traits.get(trait_data.name()).copied() {
+                         Some(Property::Method { disp_id, .. }) => {
+                             if let Some(metadata) = trait_data.metadata() {
+-                                disp_metadata_table.insert(*disp_id, metadata);
++                                disp_metadata_table.insert(disp_id, metadata);
+                             }
+ 
+-                            method_table[*disp_id] = entry;
++                            method_table[disp_id] = entry;
+                         }
+                         // note: ideally overwriting other property types
+                         // should be a VerifyError
+@@ -362,19 +433,22 @@ impl<'gc> VTable<'gc> {
+                         scope: Lock::new(scope),
+                         method: *method,
+                     };
+-                    match resolved_traits.get_mut(trait_data.name()) {
++                    match resolved_traits.get(trait_data.name()).copied() {
+                         Some(Property::Virtual {
+                             get: Some(disp_id), ..
+                         }) => {
+                             if let Some(metadata) = trait_data.metadata() {
+-                                disp_metadata_table.insert(*disp_id, metadata);
++                                disp_metadata_table.insert(disp_id, metadata);
+                             }
+ 
+-                            method_table[*disp_id] = entry;
++                            method_table[disp_id] = entry;
+                         }
+-                        Some(Property::Virtual { get, .. }) => {
++                        Some(Property::Virtual { set, .. }) => {
+                             let disp_id = method_table.len();
+-                            *get = Some(disp_id);
++                            resolved_traits.insert(
++                                trait_data.name(),
++                                Property::Virtual { get: Some(disp_id), set },
++                            );
+                             method_table.push(entry);
+ 
+                             if let Some(metadata) = trait_data.metadata() {
+@@ -402,20 +476,23 @@ impl<'gc> VTable<'gc> {
+                         scope: Lock::new(scope),
+                         method: *method,
+                     };
+-                    match resolved_traits.get_mut(trait_data.name()) {
++                    match resolved_traits.get(trait_data.name()).copied() {
+                         Some(Property::Virtual {
+                             set: Some(disp_id), ..
+                         }) => {
+                             if let Some(metadata) = trait_data.metadata() {
+-                                disp_metadata_table.insert(*disp_id, metadata);
++                                disp_metadata_table.insert(disp_id, metadata);
+                             }
+ 
+-                            method_table[*disp_id] = entry;
++                            method_table[disp_id] = entry;
+                         }
+-                        Some(Property::Virtual { set, .. }) => {
++                        Some(Property::Virtual { get, .. }) => {
+                             let disp_id = method_table.len();
+                             method_table.push(entry);
+-                            *set = Some(disp_id);
++                            resolved_traits.insert(
++                                trait_data.name(),
++                                Property::Virtual { get, set: Some(disp_id) },
++                            );
+ 
+                             if let Some(metadata) = trait_data.metadata() {
+                                 disp_metadata_table.insert(disp_id, metadata);
+@@ -522,19 +599,18 @@ impl<'gc> VTable<'gc> {
+             }
+         }
+ 
+-        Ok(VTableData {
++        Ok((resolved_traits, Parts {
+             scope,
+             protected_namespace: defining_class_def.protected_namespace(),
+-            resolved_traits,
+             slot_metadata_table,
+             disp_metadata_table,
+             slot_table: slot_table.into_boxed_slice(),
+             method_table: method_table.into_boxed_slice(),
+-        })
++        }))
+     }
+ 
+     fn copy_interface_properties(
+-        this: &mut VTableData<'gc>,
++        traits: &mut Traits<'gc>,
+         class: Class<'gc>,
+         context: &UpdateContext<'gc>,
+     ) {
+@@ -548,8 +624,10 @@ impl<'gc> VTable<'gc> {
+                 let interface_name = interface_trait.name();
+                 if !interface_name.namespace().is_public_unnamed() {
+                     let public_name = QName::new(internal_ns, interface_name.local_name());
+-                    if let Some(prop) = this.resolved_traits.get(public_name).copied() {
+-                        this.resolved_traits.insert(interface_name, prop);
++                    if let Some(prop) = traits.get(public_name).copied()
++                        && traits.get(interface_name) != Some(&prop)
++                    {
++                        traits.insert(interface_name, prop);
+                     }
+                 }
+             }
+@@ -594,6 +672,38 @@ impl<'gc> VTable<'gc> {
+     }
+ }
+ 
++/// A vtable but for its traits.
++struct Parts<'gc> {
++    scope: Option<ScopeChain<'gc>>,
++    protected_namespace: Option<Namespace<'gc>>,
++    slot_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
++    disp_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
++    slot_table: Box<[SlotInfo<'gc>]>,
++    method_table: Box<[ClassBoundMethod<'gc>]>,
++}
++
++impl<'gc> Parts<'gc> {
++    fn finish(self, mut traits: Traits<'gc>, mc: &Mutation<'gc>) -> VTable<'gc> {
++        traits.own.shrink_to_fit();
++        self.with(Gc::new(mc, traits), mc)
++    }
++
++    fn with(self, resolved_traits: Gc<'gc, Traits<'gc>>, mc: &Mutation<'gc>) -> VTable<'gc> {
++        VTable(Gc::new(
++            mc,
++            VTableData {
++                scope: self.scope,
++                protected_namespace: self.protected_namespace,
++                resolved_traits,
++                slot_metadata_table: self.slot_metadata_table,
++                disp_metadata_table: self.disp_metadata_table,
++                slot_table: self.slot_table,
++                method_table: self.method_table,
++            },
++        ))
++    }
++}
++
+ #[derive(Debug)]
+ pub enum VTableInitError {
+     SlotConflict,
 diff --git a/core/src/net_connection.rs b/core/src/net_connection.rs
 index 320c75ae..370a3fe1 100644
 --- a/core/src/net_connection.rs
@@ -293,3 +659,24 @@ index c930d767..9ae90786 100644
      }
  
      /**
+diff --git a/web/packages/core/src/polyfills.ts b/web/packages/core/src/polyfills.ts
+index 33f83704..a717abc9 100644
+--- a/web/packages/core/src/polyfills.ts
++++ b/web/packages/core/src/polyfills.ts
+@@ -203,7 +203,6 @@ function initMutationObserver(): void {
+         );
+         if (embedOrObjectAdded) {
+             polyfillFlashInstances();
+-            polyfillFrames();
+         }
+     });
+     observer.observe(document, { childList: true, subtree: true });
+@@ -222,7 +221,7 @@ export function pluginPolyfill(): void {
+ export function polyfill(): void {
+     if (!isFlashEnabledBrowser()) {
+         polyfillFlashInstances();
+-        polyfillFrames();
++        // navegador-win7: o pagina.js já roda em cada quadro, e só traz o Ruffle onde há Flash.
+         initMutationObserver();
+     }
+ }
