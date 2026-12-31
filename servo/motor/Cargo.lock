@@ -3994,10 +3994,12 @@ version = "0.1.0"
 dependencies = [
  "euclid",
  "keyboard-types",
+ "percent-encoding",
  "rustls",
  "sanderling-crypto",
  "servo",
  "servo-allocator",
+ "servo-net",
  "stylo_static_prefs",
  "url",
  "windows-sys 0.61.2",

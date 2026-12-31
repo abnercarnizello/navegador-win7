@@ -14,7 +14,6 @@ Páginas com Flash abrem com o Ruffle, que está na pasta flash. Nem toda tela e
 
 O QUE ELE AINDA NÃO FAZ
 - Imprimir. Copie o laudo, ou baixe o RTF e imprima pelo Word.
-- Baixar arquivos que o servidor manda, como PDF. Os que a própria página gera, como o RTF do laudo, ele baixa.
 - Isolar uma página da outra: use só no seu sistema e nos seus geradores.
 
 SE NÃO ABRIR

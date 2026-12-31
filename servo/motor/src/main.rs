@@ -9,6 +9,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod baixar;
 mod flash;
 mod sistema;
 mod teclas;
@@ -44,6 +45,8 @@ const BAIXA: &str = "\u{1}baixa\u{1}";
 enum Pedido {
     Acorda,
     Abre(String),
+    /// Vem de outra linha de execução, como a que baixa arquivos.
+    Avisa(String, Option<WebViewId>),
 }
 
 #[derive(Clone)]
@@ -505,17 +508,22 @@ fn nome_de_arquivo(n: &str) -> String {
 }
 
 /// Nunca por cima de outro: "laudo.rtf", "laudo (1).rtf"...
-fn salvar(pasta: &std::path::Path, nome: &str, dados: &[u8]) -> std::io::Result<String> {
+fn criar(pasta: &std::path::Path, nome: &str) -> std::io::Result<(std::fs::File, String)> {
     let (base, ext) = nome.rsplit_once('.').map_or((nome, String::new()), |(b, e)| (b, format!(".{e}")));
     for n in 0.. {
         let tentativa = if n == 0 { nome.to_string() } else { format!("{base} ({n}){ext}") };
         match std::fs::File::create_new(pasta.join(&tentativa)) {
-            Ok(mut f) => return f.write_all(dados).map(|_| tentativa),
+            Ok(f) => return Ok((f, tentativa)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 999 => {}
             Err(e) => return Err(e),
         }
     }
     unreachable!()
+}
+
+fn salvar(pasta: &std::path::Path, nome: &str, dados: &[u8]) -> std::io::Result<String> {
+    let (mut f, nome) = criar(pasta, nome)?;
+    f.write_all(dados).map(|_| nome)
 }
 
 fn em_portugues(a: ContextMenuAction) -> Option<&'static str> {
@@ -568,8 +576,20 @@ impl ApplicationHandler<Pedido> for App {
     }
 
     fn user_event(&mut self, laco: &ActiveEventLoop, p: Pedido) {
-        if let Pedido::Abre(u) = p {
-            self.abrir_endereco(laco, &u);
+        match p {
+            Pedido::Acorda => {}
+            Pedido::Abre(u) => self.abrir_endereco(laco, &u),
+            Pedido::Avisa(texto, de) => {
+                let mut js: Vec<_> = self.estado.as_ref().map(|e| e.janelas.borrow().values().cloned().collect()).unwrap_or_default();
+                // A janela aberta só para baixar o arquivo não tem página: fecha.
+                let vazia = |j: &Rc<Janela>| Some(j.webview.id()) == de && j.webview.url().is_none_or(|u| u.as_str() == "about:blank");
+                if js.len() > 1 && let Some(n) = js.iter().position(vazia) {
+                    self.fechar(laco, js.swap_remove(n).window.id());
+                }
+                if let Some(j) = js.iter().find(|j| j.window.has_focus()).or(js.first()) {
+                    sistema::caixa(&j.window, &texto, false);
+                }
+            }
         }
         self.girar(laco);
     }
@@ -684,6 +704,7 @@ fn main() {
         padrao(i);
     }));
     sanderling_crypto::provider().install_default().expect("criptografia");
+    net::download::set_download_handler(Some(std::sync::Arc::new(baixar::Baixar(laco.create_proxy()))));
     let mut app = App { perfil, primeiro: Some(endereco), despertador: Despertador(laco.create_proxy()), estado: None };
     if let Err(e) = laco.run_app(&mut app) {
         falhar(&format!("O motor parou: {e}"));
