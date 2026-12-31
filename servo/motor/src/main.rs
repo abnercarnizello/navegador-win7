@@ -322,6 +322,8 @@ impl App {
         let j = e.janelas.borrow_mut().remove(&id);
         drop(j);
         if e.janelas.borrow().is_empty() {
+            // Como no Chrome: o login que o site quis só até fechar não vai para o disco.
+            e.servo.site_data_manager().clear_session_cookies(None);
             laco.exit();
         }
     }
