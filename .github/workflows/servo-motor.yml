@@ -3,7 +3,7 @@ name: servo-motor
 on:
   push:
     branches: [servo]
-    paths: ['servo/motor/**', 'servo/empacota.sh', '.github/workflows/servo-motor.yml']
+    paths: ['servo/motor/**', 'servo/*', '.github/workflows/servo-motor.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -92,11 +92,13 @@ jobs:
         run: |
           . ferramentas/motores.ps1
           $s = Get-Motores @('supermium64') $env:RUNNER_TEMP
+          python ramo/servo/pesada.py pesada
           Start-Process python -WindowStyle Hidden -ArgumentList '-m', 'http.server', 8765, '--bind', '127.0.0.1'
           $duas = 'http://127.0.0.1:8765/bench/agenda.html', 'http://127.0.0.1:8765/testes/Gerador_teste.html'
           foreach ($m in @{ n = 'rust'; p = 'motor-rust' }, @{ n = 'supermium'; p = $s.Pasta }) {
             ./ramo/servo/medir.ps1 $m.p "$($m.n)-duas.png" @duas
             ./ramo/servo/medir.ps1 $m.p "$($m.n)-amigo.png" https://amigoapp.com.br/
+            ./ramo/servo/medir.ps1 $m.p "$($m.n)-pesada.png" http://127.0.0.1:8765/pesada/index.html
           }
       - name: Ponta a ponta com a barra
         if: ${{ !cancelled() }}
