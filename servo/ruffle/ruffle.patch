@@ -660,23 +660,17 @@ index c930d767..9ae90786 100644
  
      /**
 diff --git a/web/packages/core/src/polyfills.ts b/web/packages/core/src/polyfills.ts
-index 33f83704..a717abc9 100644
+index 33f83704..cccc6819 100644
 --- a/web/packages/core/src/polyfills.ts
 +++ b/web/packages/core/src/polyfills.ts
-@@ -203,7 +203,6 @@ function initMutationObserver(): void {
-         );
-         if (embedOrObjectAdded) {
-             polyfillFlashInstances();
--            polyfillFrames();
-         }
-     });
-     observer.observe(document, { childList: true, subtree: true });
-@@ -222,7 +221,7 @@ export function pluginPolyfill(): void {
- export function polyfill(): void {
-     if (!isFlashEnabledBrowser()) {
-         polyfillFlashInstances();
--        polyfillFrames();
-+        // navegador-win7: o pagina.js já roda em cada quadro, e só traz o Ruffle onde há Flash.
-         initMutationObserver();
-     }
- }
+@@ -84,6 +84,10 @@ let frames: HTMLCollectionOf<HTMLFrameElement>;
+  *
+  */
+ function polyfillFrames(): void {
++    // navegador-win7: o pagina.js já roda em cada quadro, e só traz o Ruffle onde há Flash.
++    if (!isExtension) {
++        return;
++    }
+     // Create live collections to track embed tags.
+     iframes = iframes ?? document.getElementsByTagName("iframe");
+     frames = frames ?? document.getElementsByTagName("frame");

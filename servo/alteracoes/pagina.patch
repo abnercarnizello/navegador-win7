@@ -126,7 +126,7 @@ index 72f1b35..8e4ce09 100644
              pending_images_for_rasterization: Default::default(),
              unminified_css_dir: DomRefCell::new(if unminify_css {
 diff --git a/engine/servo-script/event_loop/script_thread.rs b/engine/servo-script/event_loop/script_thread.rs
-index 3033b77..0d8e762 100644
+index 3033b77..84a6bbc 100644
 --- a/engine/servo-script/event_loop/script_thread.rs
 +++ b/engine/servo-script/event_loop/script_thread.rs
 @@ -1492,10 +1492,8 @@ impl ScriptThread {
@@ -183,6 +183,18 @@ index 3033b77..0d8e762 100644
              self.schedule_tidy_up(u32::MAX, LATER);
              self.is_second_look.set(true);
          }
+@@ -4374,6 +4369,11 @@ impl ScriptThread {
+         // Added for Sanderling: nobody waits for the rest of the page any more.
+         Self::abort_page_fetch(pipeline_id);
+         if let Some(document) = document {
++            // navegador-win7: uma página inteira que saiu é quase toda lixo, e a que ficou pode não fazer mais nada que
++            // chame a coleta. Se a nova ainda carrega, o fim da carga marca outra.
++            if document.window().is_top_level() {
++                self.schedule_tidy_up(u32::MAX, Duration::from_secs(1));
++            }
+             // We should never have a pipeline that's still an incomplete load, but also has a Document.
+             debug_assert!(
+                 !self
 diff --git a/engine/servo/Cargo.toml b/engine/servo/Cargo.toml
 index f37100c..630e54e 100644
 --- a/engine/servo/Cargo.toml
