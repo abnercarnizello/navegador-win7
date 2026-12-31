@@ -1,22 +1,34 @@
-# De onde vem a memória na página de entrada, que é pública: o relatório do próprio Servo.
+# De onde vem a memória na página de entrada, que é pública: cada alocação que segue viva depois de carregar.
 name: servo-memoria
 on:
   push:
     branches: [servo]
-    paths: ['servo/relatorio.py', '.github/workflows/servo-memoria.yml']
+    paths: ['.github/workflows/servo-memoria.yml']
 permissions:
   contents: read
 jobs:
-  relatorio:
-    runs-on: windows-latest
-    timeout-minutes: 12
-    env:
-      PYTHONUTF8: "1"
+  perfil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: { RUSTC_BOOTSTRAP: "1", SERVO_STYLE_THREAD_STACK_SIZE_KB: "8192", CARGO_PROFILE_DEV_OPT_LEVEL: "1", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0", CARGO_TARGET_DIR: /mnt/t }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - shell: bash
-        run: |
-          curl -fsSLo servo.zip https://github.com/servo/servo/releases/download/v0.9.0/servo-x86_64-windows-msvc.zip
-          7z x servo.zip -omotor -y > /dev/null
-          python servo/relatorio.py motor/servo/servoshell.exe https://amigoapp.com.br/ 35 | cut -c1-220
+      - run: |
+          sudo mkdir -p /mnt/t && sudo chown $USER /mnt/t
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq --no-install-recommends heaptrack xvfb libegl1 libgl1-mesa-dri libgles2 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 nasm clang libclang-dev libx11-dev libfontconfig1-dev >/dev/null
+          rustup toolchain install 1.99.1 --profile minimal >/dev/null 2>&1; rustup default 1.99.1
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            /mnt/t
+            ~/.cargo/registry
+          key: perfil-${{ hashFiles('servo/motor/Cargo.lock') }}
+      - working-directory: servo/motor
+        run: cargo build --locked 2>&1 | tail -3
+      - run: |
+          mkdir -p /tmp/p
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout -s INT 170 xvfb-run -a heaptrack -o /tmp/ht /mnt/t/debug/chrome --user-data-dir=/tmp/p --app=https://amigoapp.com.br/ > /tmp/l 2>&1 || true
+          ls -l /tmp/ht*; f=$(ls /tmp/ht.* | head -1)
+          heaptrack_print -f $f -p 0 -a 0 -T 0 -l 1 -n 45 -s 7 2>/dev/null | cut -c1-190 | head -520
