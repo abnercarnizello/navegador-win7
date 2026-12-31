@@ -4,7 +4,7 @@
 
 //! O que é do Windows: área de transferência, menus, caixas e instância única.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use winit::window::{Window, WindowAttributes};
 
 pub struct Item {
@@ -43,6 +43,8 @@ mod win {
     use windows_sys::Win32::System::Memory::*;
     use windows_sys::Win32::System::Pipes::*;
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use winit::platform::windows::WindowAttributesExtWindows;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -166,6 +168,43 @@ mod win {
         unsafe { MessageBoxW(null_mut(), w(texto).as_ptr(), w("Navegador").as_ptr(), MB_OK | MB_ICONERROR) };
     }
 
+    fn ate_o_zero(v: &[u16]) -> PathBuf {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&v[..v.iter().position(|&c| c == 0).unwrap_or(v.len())]).into()
+    }
+
+    pub fn downloads() -> PathBuf {
+        unsafe {
+            let mut p = null_mut();
+            if SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut p) < 0 || p.is_null() {
+                return std::env::temp_dir();
+            }
+            let n = (0..32_768).take_while(|&i| *p.add(i) != 0).count();
+            ate_o_zero(std::slice::from_raw_parts(p, n)) // o Windows quer o texto de volta; são 100 bytes por arquivo baixado
+        }
+    }
+
+    /// Janela "Abrir" do Windows. `tipos` são extensões sem ponto.
+    pub fn escolher(j: &Window, tipos: &[String]) -> Option<PathBuf> {
+        let mut nome = [0u16; 4096];
+        let mut filtro = Vec::new();
+        if !tipos.is_empty() {
+            filtro.extend(w("Arquivos aceitos"));
+            filtro.extend(w(&tipos.iter().map(|t| format!("*.{t}")).collect::<Vec<_>>().join(";")));
+        }
+        filtro.extend(w("Todos"));
+        filtro.extend(w("*.*"));
+        filtro.push(0);
+        let mut o: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+        o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        o.hwndOwner = hwnd(j);
+        o.lpstrFilter = filtro.as_ptr();
+        o.lpstrFile = nome.as_mut_ptr();
+        o.nMaxFile = nome.len() as u32;
+        o.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        (unsafe { GetOpenFileNameW(&mut o) } != 0).then(|| ate_o_zero(&nome))
+    }
+
     /// Verdadeiro se este é o primeiro motor com este perfil; ele passa a receber os endereços dos próximos.
     /// Senão, entrega o endereço ao primeiro.
     pub fn primeiro(perfil: &Path, endereco: &str, abrir: impl Fn(String) + Send + 'static) -> bool {
@@ -247,6 +286,13 @@ mod outro {
     pub fn caixa(_: &Window, texto: &str, pergunta: bool) -> bool {
         eprintln!("CAIXA pergunta={pergunta} {texto}");
         true
+    }
+    pub fn downloads() -> PathBuf {
+        std::env::temp_dir()
+    }
+    pub fn escolher(_: &Window, tipos: &[String]) -> Option<PathBuf> {
+        eprintln!("ESCOLHER {tipos:?}");
+        std::env::var_os("ARQUIVO").map(Into::into)
     }
     pub fn erro(texto: &str) {
         eprintln!("{texto}");

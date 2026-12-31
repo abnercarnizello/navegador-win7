@@ -36,6 +36,10 @@ const LINHA: f64 = 38.0; // pontos por passo da roda, como no servoshell
 const PAGINA_JS: &str = include_str!("pagina.js");
 /// Separa HTML de texto no que o pagina.js manda para a área de transferência.
 const MARCA: &str = "\u{1}html\u{1}";
+/// Recados do pagina.js ao motor, por prompt(), que é síncrono: ler o guardado, guardar, baixar.
+const LE: &str = "\u{1}le\u{1}";
+const GUARDA: &str = "\u{1}guarda\u{1}";
+const BAIXA: &str = "\u{1}baixa\u{1}";
 
 enum Pedido {
     Acorda,
@@ -375,11 +379,79 @@ fn controle(j: &Janela, c: EmbedderControl) {
         EmbedderControl::SimpleDialog(SimpleDialog::Confirm(d)) => {
             if sistema::caixa(&j.window, d.message(), true) { d.confirm() } else { d.dismiss() }
         }
-        // shortcut: prompt() e envio de arquivo respondem "cancelado"; fazer quando um dos dois destinos pedir.
-        EmbedderControl::SimpleDialog(SimpleDialog::Prompt(d)) => d.dismiss(),
-        EmbedderControl::FilePicker(f) => f.dismiss(),
+        EmbedderControl::SimpleDialog(SimpleDialog::Prompt(mut d)) => {
+            match recado(&j.window, j.webview.url().is_some_and(|u| u.scheme() == "file"), d.message()) {
+                Some(r) => {
+                    d.set_current_value(&r);
+                    d.confirm();
+                }
+                // shortcut: pergunta com campo de texto responde "cancelado"; fazer quando um dos dois destinos pedir.
+                None => d.dismiss(),
+            }
+        }
+        EmbedderControl::FilePicker(mut f) => {
+            let tipos: Vec<_> = f.filter_patterns().iter().map(|p| p.0.clone()).collect();
+            // shortcut: um arquivo por vez; aceitar vários quando a página precisar.
+            match sistema::escolher(&j.window, &tipos) {
+                Some(a) => {
+                    f.select(&[a]);
+                    f.submit();
+                }
+                None => f.dismiss(),
+            }
+        }
         _ => {}
     }
+}
+
+/// O localStorage das páginas do disco, que o Servo não dá, e os arquivos que qualquer página baixa.
+fn recado(janela: &Window, do_disco: bool, m: &str) -> Option<String> {
+    let guardado = || Some(argumento("--user-data-dir=")?.join("guardado.json"));
+    if m == LE && do_disco {
+        return std::fs::read_to_string(guardado()?).ok();
+    }
+    if let Some(json) = m.strip_prefix(GUARDA).filter(|_| do_disco) {
+        // Grava ao lado e troca: uma queda no meio não perde o que já havia.
+        let (arquivo, novo) = (guardado()?, guardado()?.with_extension("novo"));
+        return std::fs::write(&novo, json).and_then(|_| std::fs::rename(novo, arquivo)).ok().map(|_| String::new());
+    }
+    let (nome, hex) = m.strip_prefix(BAIXA)?.split_once('\u{1}')?;
+    let dados = de_hex(hex)?;
+    let r = salvar(&sistema::downloads(), &nome_de_arquivo(nome), &dados);
+    match &r {
+        // A barra leva este para a área de transferência e apaga o arquivo: sem caixa no caminho.
+        Ok(n) if n.to_lowercase().starts_with("laudomicromed_") => {}
+        Ok(n) => drop(sistema::caixa(janela, &format!("Salvo na pasta Downloads: {n}"), false)),
+        Err(e) => drop(sistema::caixa(janela, &format!("Não consegui salvar o arquivo: {e}"), false)),
+    }
+    r.ok()
+}
+
+fn de_hex(h: &str) -> Option<Vec<u8>> {
+    let d = |b: u8| (b as char).to_digit(16).map(|x| x as u8);
+    h.as_bytes().chunks(2).map(|p| Some(d(p[0])? << 4 | d(*p.get(1)?)?)).collect()
+}
+
+/// Só o nome, sem pasta e sem o que o Windows não aceita.
+fn nome_de_arquivo(n: &str) -> String {
+    let n: String = n.rsplit(['/', '\\']).next().unwrap_or("").chars()
+        .map(|c| if c.is_control() || r#"<>:"|?*"#.contains(c) { '_' } else { c }).take(120).collect();
+    let n = n.trim_matches([' ', '.']);
+    if n.is_empty() { "arquivo".into() } else { n.into() }
+}
+
+/// Nunca por cima de outro: "laudo.rtf", "laudo (1).rtf"...
+fn salvar(pasta: &std::path::Path, nome: &str, dados: &[u8]) -> std::io::Result<String> {
+    let (base, ext) = nome.rsplit_once('.').map_or((nome, String::new()), |(b, e)| (b, format!(".{e}")));
+    for n in 0.. {
+        let tentativa = if n == 0 { nome.to_string() } else { format!("{base} ({n}){ext}") };
+        match std::fs::File::create_new(pasta.join(&tentativa)) {
+            Ok(mut f) => return f.write_all(dados).map(|_| tentativa),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 999 => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
 }
 
 fn em_portugues(a: ContextMenuAction) -> Option<&'static str> {
@@ -552,5 +624,19 @@ mod testes {
         assert!(endereco_valido("file:///C:/Navegador/laudos/a.html").is_some());
         assert!(endereco_valido("javascript:alert(1)").is_none());
         assert!(endereco_valido("--opcao").is_none());
+    }
+
+    #[test]
+    fn baixar() {
+        assert_eq!(de_hex("7b5cFF").unwrap(), b"{\\\xff");
+        assert_eq!(de_hex("7"), None);
+        assert_eq!(nome_de_arquivo(r"..\..\a:b?.rtf "), "a_b_.rtf");
+        assert_eq!(nome_de_arquivo("../"), "arquivo");
+        let p = std::env::temp_dir().join(format!("motor-rust-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        assert_eq!(salvar(&p, "l.rtf", b"1").unwrap(), "l.rtf");
+        assert_eq!(salvar(&p, "l.rtf", b"2").unwrap(), "l (1).rtf");
+        assert_eq!(std::fs::read(p.join("l.rtf")).unwrap(), b"1");
+        std::fs::remove_dir_all(p).unwrap();
     }
 }

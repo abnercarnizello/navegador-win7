@@ -28,9 +28,9 @@ macro_rules! importa {
 }
 
 importa! {
-    __imp_WaitOnAddress = wait_on_address: unsafe extern "system" fn(*const c_void, *const c_void, usize, u32) -> i32;
-    __imp_WakeByAddressSingle = wake_by_address: unsafe extern "system" fn(*const c_void);
-    __imp_WakeByAddressAll = wake_by_address: unsafe extern "system" fn(*const c_void);
+    __imp_WaitOnAddress = WaitOnAddress: unsafe extern "system" fn(*const c_void, *const c_void, usize, u32) -> i32;
+    __imp_WakeByAddressSingle = WakeByAddressSingle: unsafe extern "system" fn(*const c_void);
+    __imp_WakeByAddressAll = WakeByAddressAll: unsafe extern "system" fn(*const c_void);
     __imp_GetSystemTimePreciseAsFileTime = hora: unsafe extern "system" fn(*mut FILETIME);
     __imp_ProcessPrng = aleatorio: unsafe extern "system" fn(*mut u8, usize) -> i32;
     __imp_GetOverlappedResultEx = overlapped: unsafe extern "system" fn(HANDLE, *const OVERLAPPED, *mut u32, u32, i32) -> i32;
@@ -58,7 +58,9 @@ fn par(endereco: *const c_void) -> &'static Par {
     &PARES[(a >> 2 ^ a >> 8 ^ a >> 14) % 64]
 }
 
-unsafe extern "system" fn wait_on_address(endereco: *const c_void, esperado: *const c_void, n: usize, ms: u32) -> i32 {
+// Estas três também com o nome puro: há quem as chame sem o ponteiro, e o ligador traria a importação junto.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn WaitOnAddress(endereco: *const c_void, esperado: *const c_void, n: usize, ms: u32) -> i32 {
     unsafe {
         let igual = || match n {
             1 => endereco.cast::<u8>().read_volatile() == esperado.cast::<u8>().read(),
@@ -77,7 +79,13 @@ unsafe extern "system" fn wait_on_address(endereco: *const c_void, esperado: *co
     }
 }
 
-unsafe extern "system" fn wake_by_address(endereco: *const c_void) {
+#[unsafe(no_mangle)]
+unsafe extern "system" fn WakeByAddressSingle(endereco: *const c_void) {
+    unsafe { WakeByAddressAll(endereco) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "system" fn WakeByAddressAll(endereco: *const c_void) {
     unsafe {
         let p = par(endereco);
         // Passar pela trava garante que ninguém está entre conferir o valor e dormir.
@@ -187,18 +195,18 @@ mod testes {
         let zero = 0u32;
         let z = (&raw const zero).cast::<c_void>();
         // Estoura o tempo com o valor igual; volta na hora com ele diferente.
-        assert_eq!(unsafe { wait_on_address(e(), z, 4, 20) }, 0);
+        assert_eq!(unsafe { WaitOnAddress(e(), z, 4, 20) }, 0);
         let t = std::thread::spawn(move || {
             while V.load(SeqCst) == 0 {
                 let zero = 0u32;
-                unsafe { wait_on_address(V.as_ptr().cast(), (&raw const zero).cast(), 4, INFINITE) };
+                unsafe { WaitOnAddress(V.as_ptr().cast(), (&raw const zero).cast(), 4, INFINITE) };
             }
         });
         std::thread::sleep(std::time::Duration::from_millis(50));
         V.store(1, SeqCst);
-        unsafe { wake_by_address(e()) };
+        unsafe { WakeByAddressSingle(e()) };
         t.join().unwrap();
-        assert_eq!(unsafe { wait_on_address(e(), z, 4, INFINITE) }, 1);
+        assert_eq!(unsafe { WaitOnAddress(e(), z, 4, INFINITE) }, 1);
     }
 
     #[test]
