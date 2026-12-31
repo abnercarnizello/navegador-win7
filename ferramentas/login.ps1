@@ -19,7 +19,7 @@ $null = New-Item -Force $wer; Set-ItemProperty $wer DumpFolder $despejos; Set-It
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 "CPU $((Get-CimInstance Win32_Processor).Name); $((Get-CimInstance Win32_OperatingSystem).Caption)"
 foreach ($nome in $Casos ? $Casos : $todos.Keys) {
-    if ($nome -eq 'sem-cet') { Set-ProcessMitigation -Name chrome.exe -Disable UserShadowStack } else { Set-ProcessMitigation -Name chrome.exe -Remove -ErrorAction SilentlyContinue }
+    if ($nome -eq 'sem-cet') { Set-ProcessMitigation -Name chrome.exe -Disable UserShadowStack } else { try { Set-ProcessMitigation -Name chrome.exe -Remove } catch { } }
     $perfil = Join-Path ([IO.Path]::GetTempPath()) "login-$nome"
     $antes = Get-Date
     Start-Process "${dir}chrome.exe" -ArgumentList (@("--user-data-dir=`"$perfil`"") + $f + $todos[$nome] + '--app=https://amigoapp.com.br/')
