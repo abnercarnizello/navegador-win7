@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import urllib.request
@@ -83,6 +84,37 @@ XWIN = ("https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.
         "d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88")
 
 
+def converte_gfids(lib):
+    """A biblioteca C nova lista os destinos de chamada indireta em .gfids$x, com relocações, e o lld só lê .gfids$y,
+    com o número do símbolo. Sem converter, o Windows 8.1 ou mais novo derruba o programa ao abrir (Control Flow Guard)."""
+    b, pos, n = bytearray(lib.read_bytes()), 8, 0
+    if b[:8] != b"!<arch>\n":
+        m.erro(f"{lib} não é uma biblioteca")
+    while pos + 60 <= len(b):
+        tam, o = int(b[pos + 48:pos + 58]), pos + 60
+        maquina, secoes = struct.unpack_from("<HH", b, o)
+        if maquina == 0x8664:   # os objetos grandes (bigobj) têm outro cabeçalho e não aparecem na biblioteca C
+            opcional = struct.unpack_from("<H", b, o + 16)[0]
+            for s in range(o + 20 + opcional, o + 20 + opcional + 40 * secoes, 40):
+                if b[s:s + 8] != b".gfids$x":
+                    continue
+                dados, reloc = struct.unpack_from("<II", b, s + 20)
+                quantas = struct.unpack_from("<H", b, s + 32)[0]
+                if struct.unpack_from("<I", b, s + 16)[0] != 4 * quantas:
+                    m.erro(f"{lib}: .gfids$x num formato que não conheço")
+                for r in range(o + reloc, o + reloc + 10 * quantas, 10):
+                    onde, simbolo = struct.unpack_from("<II", b, r)
+                    struct.pack_into("<I", b, o + dados + onde, simbolo)
+                b[s + 7:s + 8] = b"y"
+                struct.pack_into("<I", b, s + 24, 0)
+                struct.pack_into("<H", b, s + 32, 0)
+                n += 1
+        pos = o + tam + (tam & 1)
+    if n:
+        lib.write_bytes(b)
+    print(f"{lib.name}: {n} tabelas convertidas")
+
+
 def kit():
     """O SDK fica numa pasta que não distingue maiúsculas (ciopfs, o mesmo recurso que o Chromium usa)."""
     if os.environ.get("XWIN_ACCEPT_LICENSE") != "true":
@@ -115,6 +147,8 @@ def kit():
     ucrt = k / "Lib/10.0.26100.0/ucrt/x64"
     shutil.rmtree(ucrt)
     m.roda("cp", "-r", next((velho / "Windows Kits/10/Lib").glob("10.0.22621*")) / "ucrt/x64", ucrt)
+
+    converte_gfids(ucrt / "libucrt.lib")
 
     vc = sorted((raiz / "VC/Tools/MSVC").glob("14.*"))[-1].name
     v = "10.0.26100.0"
