@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 O que só aparece usando: a tecla de acento do teclado brasileiro (ABNT2), num campo comum e num de senha, contra o que o próprio
-Windows escreve; e a memória e o processador numa página que nunca para, com a janela à vista e coberta.
+Windows escreveu; e a memória e o processador numa página que nunca para, com a janela à vista e coberta.
 Uso: uso.ps1 <pasta do motor> [-SoMede]. Precisa de um servidor em 127.0.0.1:8765 na raiz com a pasta ramo/servo.
 #>
 param([Parameter(Mandatory)][string]$Motor, [switch]$SoMede)
@@ -14,7 +14,6 @@ public static class T {
   [StructLayout(LayoutKind.Explicit, Size = 40)] struct I { [FieldOffset(0)] public uint tipo; [FieldOffset(8)] public K k; }
   [DllImport("user32.dll")] static extern uint SendInput(uint n, I[] i, int t);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string nome, uint f);
-  [DllImport("user32.dll")] public static extern IntPtr ActivateKeyboardLayout(IntPtr h, uint f);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
@@ -48,14 +47,9 @@ if (-not $SoMede) {
     function Digita($cada) {
         foreach ($a in $acentos) { foreach ($d in @(0x1E, $false), @(0x39, $false), @(0x30, $false), $a) { [T]::Tecla($a[0], $a[1]); & $cada; [T]::Tecla($d[0], $d[1]); & $cada } }
     }
-    $hex = { param($s) ([int[]][char[]]$s | ForEach-Object { '{0:x}' -f $_ }) -join ',' }
     $br = [T]::LoadKeyboardLayoutW('00010416', 1)
-    $null = [T]::ActivateKeyboardLayout($br, 0)
-    $form = [Windows.Forms.Form]@{ TopMost = $true; Text = 'Windows' }; $caixa = [Windows.Forms.TextBox]::new(); $form.Controls.Add($caixa)
-    $form.Show(); $form.Activate(); $null = $caixa.Focus(); Espera 1 $form
-    Digita { Espera 0.06 $form }; Espera 0.5 $form
-    $certo = & $hex $caixa.Text; $form.Close()
-    "TECLAS Windows: $certo"
+    # O que uma caixa de texto do próprio Windows recebe com as mesmas teclas: ã ~ ~b ~~ â ^ ^b ^^ á ´ ´b ´´ à ` `b `` ä ¨ ¨b ¨¨
+    $certo = 'e3,7e,7e,62,7e,7e,e2,5e,5e,62,5e,5e,e1,b4,b4,62,b4,b4,e0,60,60,62,60,60,e4,a8,a8,62,a8,a8'
     $p = Abre 'teclas.html'; Start-Sleep 12; $p.Refresh(); $h = $p.MainWindowHandle
     $r = [int[]]::new(4); $null = [T]::GetWindowRect($h, $r)
     $null = [T]::PostMessageW($h, 0x50, 0, $br); Start-Sleep 1
@@ -66,7 +60,7 @@ if (-not $SoMede) {
     $i = 0
     foreach ($c in 'comum', 'senha') {
         $veio = ($titulo -split '\|')[$i++]
-        if ($veio -eq $certo -and $certo) { "ok    acento em campo $c" } else { $falhou = $true; "FALHA acento em campo ${c}: $veio" }
+        if ($veio -eq $certo) { "ok    acento em campo $c" } else { $falhou = $true; "FALHA acento em campo ${c}: $veio" }
     }
     Fecha
 }
