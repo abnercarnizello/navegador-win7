@@ -72,6 +72,18 @@ jobs:
         if: ${{ !cancelled() && steps.p.outputs.novo }}
         shell: pwsh
         run: ./chromium/fumaca_motor.ps1 '${{ steps.p.outputs.fabrica }}' -Saida fumaca/fabrica
+      - name: Entrada do amigoapp, motor novo
+        if: ${{ !cancelled() && steps.p.outputs.novo }}
+        shell: pwsh
+        run: |
+          ./ferramentas/login.ps1 '${{ steps.p.outputs.novo }}' -Casos barra, sem-cet, sem-cet-2
+          $null = New-Item -ItemType Directory -Force fumaca/novo; Move-Item login-*.png fumaca/novo
+      - name: Entrada do amigoapp, motor de fábrica
+        if: ${{ !cancelled() && steps.p.outputs.novo }}
+        shell: pwsh
+        run: |
+          ./ferramentas/login.ps1 '${{ steps.p.outputs.fabrica }}' -Casos barra, sem-cet, sem-cet-2
+          $null = New-Item -ItemType Directory -Force fumaca/fabrica; Move-Item login-*.png fumaca/fabrica
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.p.outputs.novo }}
         with: { name: medida, path: fumaca, retention-days: 14 }
