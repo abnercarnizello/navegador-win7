@@ -308,6 +308,8 @@ def preparar(_):
     bat(py, DEPOT / "download_from_google_storage.py", "--no_resume", "--bucket", "chromium-browser-clang/rc",
         "-s", SRC / "build/toolchain/win/rc/win/rc.exe.sha1", cwd=BASE, tentativas=3)
 
+    bat(py, "scripts/deps/sync_rollup_libs.py", cwd=SRC / "third_party/devtools-frontend/src")
+
     # Depois do sync: os do Windows 7 mexem também no Rust, no Skia e em outras pastas que só chegam com ele.
     aplica_win7(do_win7)
     aplica_lista(serie)
@@ -534,6 +536,7 @@ def empacotar(_):
     if ms:
         aviso(f"fora do pacote, por serem da Microsoft: {', '.join(ms)}")
         ha = [n for n in ha if n not in ms]
+    ha = [n for n in ha if (SAIDA / n).stat().st_size]   # vazio: a d3dcompiler_47.dll de linux.py
     alvo = BASE / "motor-win64.zip"
     with zipfile.ZipFile(alvo, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for n in ha:

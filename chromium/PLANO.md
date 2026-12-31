@@ -61,6 +61,10 @@ Fontes: [limites](https://docs.github.com/en/actions/reference/limits), [máquin
 - **Nada da Microsoft vai para artifact:** o `gn` copia runtimes e depuradores para `out/`. `motor.py guardar` tira pelo nome e pelo fabricante gravado no arquivo, confere o zip e a etapa seguinte repõe da própria máquina. Cabeçalhos pré-compilados ficam desligados porque levam trechos do SDK dentro.
 - **Exceção no pacote final:** `d3dcompiler_47.dll`, que fica na pasta de redistribuíveis do SDK e o Chrome também distribui. Conferir a licença do SDK.
 
+### Via rápida: Linux de muitos núcleos
+
+`colab.sh` compila do Linux para o Windows numa máquina alugada (Colab, 12 núcleos ou mais, 100 GB de disco), com o mesmo `args.gn` e os mesmos patches. Quem roda aceita a licença da Microsoft: o [xwin](https://github.com/Jake-Shadle/xwin) baixa CRT e SDK só para aquela máquina, e nada disso entra no repositório nem no pacote. Marcos em `m/marcos`: rodar de novo continua de onde parou. `d3dcompiler_47.dll` fica de fora do pacote e vem da pasta do motor atual.
+
 ## O que encurta
 
 | Opção | Decisão |
