@@ -183,6 +183,9 @@ CONSERTOS = [
      "const unsigned char* as_bytes = reinterpret_cast<const unsigned char*>(src);"),
     *(("net/third_party/quiche/src/quiche/common/quiche_ip_address.cc", f"as_in_addr->S_un.S_un_b.s_b{n + 1}",
        f"as_bytes[{n}]") for n in range(4)),
+    ("net/base/ip_endpoint.cc", "\ntypedef PCHAR (NETIOAPI_API_ *PGNSI)", "\n#if BUILDFLAG(IS_WIN)\ntypedef PCHAR (NETIOAPI_API_ *PGNSI)"),
+    ("net/base/ip_endpoint.cc", "    name = pGNSI(scope_id.value(), buf);\n   }\n",
+     "    name = pGNSI(scope_id.value(), buf);\n   }\n#else\n    name = if_indextoname(scope_id.value(), buf);\n#endif\n"),
 ]
 
 
