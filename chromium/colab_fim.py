@@ -10,7 +10,7 @@ CARENCIA = 3600  # segundos para alguém corrigir uma falha antes de desligar
 
 
 def rodando():
-    return subprocess.run(['pgrep', '-f', '^bash /content/nav/chromium/colab.sh'], capture_output=True).returncode == 0
+    return subprocess.run(['pgrep', '-f', '^bash /content/nav/chromium/(colab|ponto).sh'], capture_output=True).returncode == 0
 
 
 def progresso(nota=''):

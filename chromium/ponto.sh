@@ -11,8 +11,11 @@ salva)
 volta)
   cd /content; aqui=$(cd "$(dirname "$0")" && pwd)
   [ -e m/marcos/ponto ] || {
-    cp $F /tmp/ponto.tar.gz & copia=$!
-    for e in fonte kit gn; do [ -e m/marcos/$e ] || { python3 "$aqui/linux.py" $e; mkdir -p m/marcos; touch m/marcos/$e; }; done
+    # O Drive pode ser conectado enquanto a fonte baixa.
+    (until [ -s $F ]; do sleep 3; done; cp $F /tmp/ponto.tar.gz; pigz -t /tmp/ponto.tar.gz) & copia=$!
+    mkdir -p m/marcos
+    [ -e m/marcos/apt ] || { apt-get update -qq; apt-get install -y -qq libfuse2t64 fuse pigz >/dev/null; touch m/marcos/apt; }
+    for e in fonte kit gn; do [ -e m/marcos/$e ] || { echo "=== $e $(date -u +%H:%M:%S)"; python3 "$aqui/linux.py" $e; touch m/marcos/$e; }; done
     wait $copia; rm -rf $S/$O; tar -C $S -I pigz -xf /tmp/ponto.tar.gz
     # A fonte acabou de ser baixada, mas é a mesma: com data antiga, o ninja não refaz o que já está pronto.
     find $S -path $S/$O -prune -o -type f -print0 | xargs -0 -P 16 -n 2000 touch -h -d '2026-12-30 20:00:00Z'
