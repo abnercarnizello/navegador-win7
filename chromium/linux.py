@@ -164,6 +164,12 @@ def gn():
         if texto.count('"/ignore:4199",') != 1:
             m.erro("build/config/win/BUILD.gn mudou: não achei onde calar o aviso 4099")
         arq.write_text(texto.replace('"/ignore:4199",', '"/ignore:4099",\n    "/ignore:4199",'), encoding="utf-8")
+    # No Linux o nome do arquivo diferencia maiúscula: o cabeçalho se chama Wow64.h.
+    for nome in ("Wow64_64.cc", "interception.cc"):
+        arq = m.SRC / "sandbox/win/src" / nome
+        texto = arq.read_text(encoding="utf-8")
+        if '"sandbox/win/src/wow64.h"' in texto:
+            arq.write_text(texto.replace("win/src/wow64.h", "win/src/Wow64.h"), encoding="utf-8")
     m.SAIDA.mkdir(parents=True, exist_ok=True)
     (m.SAIDA / "args.gn").write_text(m.le_args(), encoding="utf-8")
     m.roda(m.SRC / "buildtools/linux64/gn", "gen", m.SAIDA, "--fail-on-unused-args", cwd=m.SRC)
