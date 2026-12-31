@@ -52,7 +52,7 @@ jobs:
           . ferramentas/motores.ps1
           $base = "$env:RUNNER_TEMP/base"; $null = New-Item -ItemType Directory $base
           $fabrica = (Get-Motores @('supermium64') $base).Pasta.TrimEnd('\')
-          python chromium/confere_importacoes.py ferramentas $fabrica/chrome.dll | Select-String 'ERRO' | Select-Object -First 30
+          python chromium/confere_importacoes.py ferramentas (Get-ChildItem $fabrica -Recurse -Filter chrome.dll).FullName | Select-String 'ERRO' | Select-Object -First 30
           Expand-Archive baixar/Navegador-win7-0.1.2.zip C:\
           $n = 'C:\Navegador'
           Copy-Item $fabrica "$n\motor64" -Recurse
