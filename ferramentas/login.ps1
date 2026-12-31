@@ -10,8 +10,7 @@ $raiz = Split-Path $PSScriptRoot
 $dir = (Resolve-Path $Pasta).Path.TrimEnd('\') + '\'
 $f = @(Get-Content (Join-Path $raiz 'motores/supermium.txt') | Where-Object { $_ -match '^--' })
 $todos = [ordered]@{
-    'barra' = @(); 'sem-cet' = @(); 'barra-2' = @()
-    'sem-maglev' = @('--js-flags=--no-maglev'); 'sem-turbofan' = @('--js-flags=--no-turbofan'); 'sem-sparkplug' = @('--js-flags=--no-sparkplug')
+    'barra' = @(); 'barra-2' = @(); 'barra-3' = @(); 'sem-cet' = @(); 'sem-cet-2' = @(); 'sem-cet-3' = @()
 }
 $despejos = Join-Path ([IO.Path]::GetTempPath()) 'quedas'; $null = New-Item -ItemType Directory -Force $despejos
 $wer = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\chrome.exe'
@@ -19,7 +18,7 @@ $null = New-Item -Force $wer; Set-ItemProperty $wer DumpFolder $despejos; Set-It
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 "CPU $((Get-CimInstance Win32_Processor).Name); $((Get-CimInstance Win32_OperatingSystem).Caption)"
 foreach ($nome in $Casos ? $Casos : $todos.Keys) {
-    if ($nome -eq 'sem-cet') { Set-ProcessMitigation -Name chrome.exe -Disable UserShadowStack } else { try { Set-ProcessMitigation -Name chrome.exe -Remove } catch { } }
+    if ($nome -like 'sem-cet*') { Set-ProcessMitigation -Name chrome.exe -Disable UserShadowStack } else { try { Set-ProcessMitigation -Name chrome.exe -Remove } catch { } }
     $perfil = Join-Path ([IO.Path]::GetTempPath()) "login-$nome"
     $antes = Get-Date
     Start-Process "${dir}chrome.exe" -ArgumentList (@("--user-data-dir=`"$perfil`"") + $f + $todos[$nome] + '--app=https://amigoapp.com.br/')
