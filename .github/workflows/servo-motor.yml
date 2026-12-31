@@ -69,7 +69,8 @@ jobs:
           bash servo/empacota.sh /c/t/release motor-rust
           cp servo/LEIA-ME.txt motor-rust/
           (cd servo/motor && python ../licencas.py ../../motor-rust/LICENCAS.txt)
-          python principal/chromium/confere_importacoes.py principal/ferramentas motor-rust/chrome.exe motor-rust/lib*.dll || true
+          python servo/importa.py principal/chromium principal/ferramentas motor-rust/{ucrtbase,vcruntime*,msvcp140,d3dcompiler_47}.dll || true
+          python servo/importa.py principal/chromium principal/ferramentas motor-rust/chrome.exe motor-rust/lib*.dll
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: motor-rust
