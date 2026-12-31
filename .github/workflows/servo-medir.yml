@@ -7,31 +7,7 @@ on:
 permissions:
   contents: read
   actions: read
-env:
-  EXECUCAO: "52891374431"
 jobs:
-  mede:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        ajustes:
-          - ""
-          - "js_mem_gc_low_frequency_heap_growth=110;js_mem_gc_malloc_threshold_base_mb=4;js_mem_gc_high_frequency_heap_growth_max=120;js_mem_gc_high_frequency_heap_growth_min=110;js_mem_gc_urgent_threshold_mb=4;js_mem_gc_empty_chunk_count_min=0;network_http_cache_size=4;js_ion_enabled=false"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: main, persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: ramo, persist-credentials: false }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: motor-rust, path: motor-rust, run-id: "${{ env.EXECUCAO }}", github-token: "${{ github.token }}" }
-      - shell: pwsh
-        env:
-          AJUSTES: ${{ matrix.ajustes }}
-        run: |
-          Expand-Archive baixar/*.zip publicado
-          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe motor-rust amigo.png https://amigoapp.com.br/
   supermium:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -47,5 +23,20 @@ jobs:
           . ferramentas/motores.ps1
           $s = Get-Motores @('supermium64') $env:RUNNER_TEMP
           Expand-Archive baixar/*.zip publicado
-          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $s.Pasta s.png https://amigoapp.com.br/ 60
-          magick s.png -resize 700x -quality 60 p.jpg; "IMG s $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/p.jpg")))"
+          function Foto($n) { magick "$n.png" -resize 700x -quality 60 p.jpg; "IMG $n $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/p.jpg")))" }
+          ./ferramentas/fumaca.ps1 publicado/Navegador/Navegador.exe $s.Pasta -Saida fumaca
+          Start-Process python -WindowStyle Hidden -ArgumentList '-m', 'http.server', 8765, '--bind', '127.0.0.1'
+          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $s.Pasta local.png http://127.0.0.1:8765/bench/agenda.html 25; Foto local
+          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $s.Pasta externa.png https://example.com/ 25; Foto externa
+          $f = Get-Content motores/supermium.txt | Where-Object { $_ -match '^--' }
+          foreach ($c in @{ n = 'sem-flags'; f = @() }, @{ n = 'com-flags'; f = $f }, @{ n = 'gpu-fora'; f = @($f | Where-Object { $_ -ne '--in-process-gpu' }) }) {
+            $r = "$env:RUNNER_TEMP\$($c.n)"
+            Start-Process "$($s.Pasta)/chrome.exe" -ArgumentList (@("--user-data-dir=$r", '--no-first-run', '--enable-logging', '--v=0') + $c.f + '--app=https://amigoapp.com.br/')
+            Start-Sleep 40
+            $m = Get-Amostra ((Resolve-Path $s.Pasta).Path.TrimEnd('\') + '\')
+            "MEDIDA $($c.n): $($m.ws_privado_mb) MB: $(($m.detalhe | ForEach-Object { "$($_.tipo) $($_.ws_privado_mb)" }) -join ', ')"
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [Drawing.Bitmap]::new(1024, 768); [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD/$($c.n).png"); Foto $c.n
+            Get-Content "$r/chrome_debug.log" -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { "LOG $_" }
+            Stop-Motor ((Resolve-Path $s.Pasta).Path.TrimEnd('\') + '\')
+          }
