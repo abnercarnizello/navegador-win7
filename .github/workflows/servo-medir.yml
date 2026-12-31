@@ -24,19 +24,19 @@ jobs:
           $s = Get-Motores @('supermium64') $env:RUNNER_TEMP
           Expand-Archive baixar/*.zip publicado
           function Foto($n) { magick "$n.png" -resize 700x -quality 60 p.jpg; "IMG $n $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/p.jpg")))" }
-          ./ferramentas/fumaca.ps1 publicado/Navegador/Navegador.exe $s.Pasta -Saida fumaca
-          Start-Process python -WindowStyle Hidden -ArgumentList '-m', 'http.server', 8765, '--bind', '127.0.0.1'
-          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $s.Pasta local.png http://127.0.0.1:8765/bench/agenda.html 25; Foto local
-          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $s.Pasta externa.png https://example.com/ 25; Foto externa
-          $f = Get-Content motores/supermium.txt | Where-Object { $_ -match '^--' }
-          foreach ($c in @{ n = 'sem-flags'; f = @() }, @{ n = 'com-flags'; f = $f }, @{ n = 'gpu-fora'; f = @($f | Where-Object { $_ -ne '--in-process-gpu' }) }) {
+          $raiz = (Resolve-Path $s.Pasta).Path.TrimEnd('\') + '\'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $f = Get-Content motores/supermium.txt | Where-Object { $_ -match '^--' -and $_ -ne '--disable-breakpad' }
+          foreach ($c in @{ n = 'puro'; f = @() }, @{ n = 'da-barra'; f = $f }, @{ n = 'sem-jit'; f = '--js-flags=--jitless' }, @{ n = 'sem-sandbox'; f = '--no-sandbox' }, @{ n = 'sem-gpu'; f = '--disable-gpu' }) {
             $r = "$env:RUNNER_TEMP\$($c.n)"
-            Start-Process "$($s.Pasta)/chrome.exe" -ArgumentList (@("--user-data-dir=$r", '--no-first-run', '--enable-logging', '--v=0') + $c.f + '--app=https://amigoapp.com.br/')
-            Start-Sleep 40
-            $m = Get-Amostra ((Resolve-Path $s.Pasta).Path.TrimEnd('\') + '\')
-            "MEDIDA $($c.n): $($m.ws_privado_mb) MB: $(($m.detalhe | ForEach-Object { "$($_.tipo) $($_.ws_privado_mb)" }) -join ', ')"
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            Start-Process "${raiz}chrome.exe" -ArgumentList (@("--user-data-dir=$r", '--no-first-run', '--enable-logging') + $c.f + '--app=https://amigoapp.com.br/')
+            Start-Sleep 35
+            $m = Get-Amostra $raiz
+            $dumps = @(Get-ChildItem $r, $raiz -Recurse -Filter *.dmp -ErrorAction SilentlyContinue)
+            "MEDIDA $($c.n): $($m.ws_privado_mb) MB: $(($m.detalhe | ForEach-Object { "$($_.tipo) $($_.ws_privado_mb)" }) -join ', '); quedas: $($dumps.Count)"
             $b = [Drawing.Bitmap]::new(1024, 768); [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD/$($c.n).png"); Foto $c.n
-            Get-Content "$r/chrome_debug.log" -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { "LOG $_" }
-            Stop-Motor ((Resolve-Path $s.Pasta).Path.TrimEnd('\') + '\')
+            Get-Content "$r/chrome_debug.log" -ErrorAction SilentlyContinue | Select-Object -Last 8 | ForEach-Object { "LOG $_" }
+            $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+            if ($dumps -and (Test-Path $cdb)) { & $cdb -z $dumps[-1].FullName -c '.ecxr;kn 12;lmvm chrome;q' | Select-Object -Last 45 | ForEach-Object { "CDB $_" } }
+            Stop-Motor $raiz
           }
