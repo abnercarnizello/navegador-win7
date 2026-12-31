@@ -1,0 +1,200 @@
+diff --git a/sandbox/Cargo.toml b/sandbox/Cargo.toml
+index 9f36f12..864e178 100644
+--- a/sandbox/Cargo.toml
++++ b/sandbox/Cargo.toml
+@@ -15,6 +15,7 @@ windows-sys = { version = "0.61", features = [
+     "Win32_Foundation",
+     "Win32_Security",
+     "Win32_System_JobObjects",
++    "Win32_System_LibraryLoader",
+     "Win32_System_SystemServices",
+     "Win32_System_Threading",
+ ] }
+diff --git a/sandbox/src/launch.rs b/sandbox/src/launch.rs
+index 5029100..394292f 100644
+--- a/sandbox/src/launch.rs
++++ b/sandbox/src/launch.rs
+@@ -16,7 +16,7 @@ use windows_sys::Win32::Security::{
+     TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_QUERY, TOKEN_USER, TokenDefaultDacl, TokenUser,
+ };
+ use windows_sys::Win32::System::JobObjects::{
+-    CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
++    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+     JOB_OBJECT_UILIMIT_DESKTOP, JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
+     JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD,
+@@ -24,6 +24,7 @@ use windows_sys::Win32::System::JobObjects::{
+     JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
+ };
++use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+ use windows_sys::Win32::System::SystemServices::SECURITY_APP_PACKAGE_BASE_RID;
+ use windows_sys::Win32::System::Threading::{
+     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
+@@ -74,6 +75,30 @@ const IMAGE_LOAD_PREFER_SYSTEM32: u64 = 1 << 60;
+ /// `PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT`
+ const OPT_OUT_OF_ALL_PACKAGES: u32 = 1;
+ 
++type CreateLowBoxFn = unsafe extern "system" fn(
++    *mut HANDLE,
++    HANDLE,
++    u32,
++    *const c_void,
++    PSID,
++    u32,
++    *const c_void,
++    u32,
++    *const HANDLE,
++) -> i32;
++
++fn low_box_fn() -> Option<CreateLowBoxFn> {
++    static FN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
++    let addr = *FN.get_or_init(|| unsafe {
++        let m = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
++        if m.is_null() {
++            return 0;
++        }
++        GetProcAddress(m, c"NtCreateLowBoxToken".as_ptr().cast()).map_or(0, |f| f as usize)
++    });
++    (addr != 0).then(|| unsafe { std::mem::transmute(addr) })
++}
++
+ /// A process in the sandbox. It ends when this is dropped.
+ pub struct Child {
+     process: OwnedHandle,
+@@ -123,9 +148,16 @@ pub fn spawn(
+     policy: Policy,
+     prepare: impl FnOnce(&OwnedHandle) -> io::Result<()>,
+ ) -> io::Result<Child> {
++    let has_appcontainer = low_box_fn().is_some();
+     let token = policy
+         .confined
+-        .then(|| token_for(&Identity::random()?))
++        .then(|| {
++            if has_appcontainer {
++                token_for(&Identity::random()?)
++            } else {
++                restricted_token_win7()
++            }
++        })
+         .transpose()?;
+     let job = new_job()?;
+ 
+@@ -150,21 +182,25 @@ pub fn spawn(
+     let mut jobs = [job.as_raw_handle()];
+ 
+     let mut attributes = Attributes::new(4)?;
++    let mut job_in_attr = false;
+     // SAFETY: the values have the types that Windows expects for these attributes, and are
+     // neither moved nor dropped before the process has started.
+     unsafe {
+-        // From its first moment on, so that it never outlives a browser that ends right now.
+-        attributes.set(
+-            PROC_THREAD_ATTRIBUTE_JOB_LIST,
+-            (&raw mut jobs).cast(),
+-            size_of_val(&jobs),
+-        )?;
+-        if policy.confined {
++        if has_appcontainer {
++            // From its first moment on, so that it never outlives a browser that ends right now.
+             attributes.set(
+-                PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+-                (&raw mut mitigations).cast(),
+-                size_of_val(&mitigations),
++                PROC_THREAD_ATTRIBUTE_JOB_LIST,
++                (&raw mut jobs).cast(),
++                size_of_val(&jobs),
+             )?;
++            job_in_attr = true;
++            if policy.confined {
++                attributes.set(
++                    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
++                    (&raw mut mitigations).cast(),
++                    size_of_val(&mitigations),
++                )?;
++            }
+         }
+         if !handles.is_empty() {
+             attributes.set(
+@@ -173,7 +209,7 @@ pub fn spawn(
+                 size_of_val(&handles[..]),
+             )?;
+         }
+-        if policy.confined && policy.less_privileged {
++        if has_appcontainer && policy.confined && policy.less_privileged {
+             attributes.set(
+                 PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+                 (&raw mut packages).cast(),
+@@ -224,14 +260,21 @@ pub fn spawn(
+             OwnedHandle::from_raw_handle(process.hThread),
+         )
+     };
+-    let started = child.check_confined().and_then(|()| {
++    let started = (|| -> io::Result<()> {
++        if !job_in_attr {
++            // Windows 7 lacks PROC_THREAD_ATTRIBUTE_JOB_LIST; assign while the process is still suspended.
++            check(unsafe {
++                AssignProcessToJobObject(child.job.as_raw_handle(), child.process.as_raw_handle())
++            })?;
++        }
++        child.check_confined()?;
+         prepare(&child.process)?;
+         // SAFETY: the handle is open.
+         if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+             return Err(io::Error::last_os_error());
+         }
+         Ok(())
+-    });
++    })();
+     if let Err(error) = started {
+         // It has not run yet.
+         child.end();
+@@ -303,22 +346,11 @@ impl Drop for Identity {
+     }
+ }
+ 
+-windows_link::link!("ntdll.dll" "system" fn NtCreateLowBoxToken(
+-    token: *mut HANDLE,
+-    existing: HANDLE,
+-    access: u32,
+-    attributes: *const c_void,
+-    container: PSID,
+-    capability_count: u32,
+-    capabilities: *const c_void,
+-    handle_count: u32,
+-    handles: *const HANDLE,
+-) -> i32);
+ windows_link::link!("ntdll.dll" "system" fn RtlNtStatusToDosError(status: i32) -> u32);
+ 
+-/// The browser's own token, for a process in this container and without privileges.
+-fn token_for(container: &Identity) -> io::Result<OwnedHandle> {
+-    // SAFETY: the handles are checked before they are used, and then owned.
++/// Fallback para Windows 7, onde AppContainer (`NtCreateLowBoxToken`) não existe:
++/// cria um token restrito sem privilégios (junto com o Job Object com restrições de UI).
++fn restricted_token_win7() -> io::Result<OwnedHandle> {
+     unsafe {
+         let mut own = ptr::null_mut();
+         check(OpenProcessToken(
+@@ -339,9 +371,20 @@ fn token_for(container: &Identity) -> io::Result<OwnedHandle> {
+             ptr::null(),
+             &mut weak,
+         ))?;
+-        let weak = OwnedHandle::from_raw_handle(weak);
++        Ok(OwnedHandle::from_raw_handle(weak))
++    }
++}
++
++/// The browser's own token, for a process in this container and without privileges.
++fn token_for(container: &Identity) -> io::Result<OwnedHandle> {
++    // SAFETY: the handles are checked before they are used, and then owned.
++    unsafe {
++        let weak = restricted_token_win7()?;
++        let Some(create_low_box) = low_box_fn() else {
++            return Ok(weak);
++        };
+         let mut confined = ptr::null_mut();
+-        let status = NtCreateLowBoxToken(
++        let status = create_low_box(
+             &mut confined,
+             weak.as_raw_handle(),
+             TOKEN_ALL_ACCESS,

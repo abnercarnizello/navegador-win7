@@ -14,6 +14,8 @@ mod flash;
 mod imprimir;
 mod sistema;
 mod teclas;
+#[cfg(windows)]
+mod win7;
 /// Onde o printing.rs do Sanderling procura a janela.
 mod window {
     pub use winit::window::Window;

@@ -38,6 +38,7 @@ const SO_NA_JANELA: [&str; 31] = [
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
+        println!("cargo:rustc-link-arg-bins=/SUBSYSTEM:WINDOWS,6.01");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
         for dll in SO_NA_JANELA {
             let fim = if dll.contains('.') { "" } else { ".dll" };

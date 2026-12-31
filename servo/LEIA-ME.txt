@@ -1,4 +1,4 @@
-﻿MOTOR TODO EM RUST PARA O NAVEGADOR (WINDOWS 10 E 11 DE 64 BITS)
+﻿MOTOR TODO EM RUST PARA O NAVEGADOR (WINDOWS 7 SP1, 10 E 11 DE 64 BITS)
 
 INSTALAR
 1. Feche o Navegador.
@@ -18,4 +18,4 @@ Ctrl+P, ou o botão da própria página, faz um PDF na pasta Downloads e abre no
 SE NÃO ABRIR
 Mande o arquivo C:\Navegador\perfil\motor-rust.txt. Ele não guarda endereço nem texto das páginas.
 
-Código: https://github.com/abnercarnizello/navegador-win7, ramo rust-puro. Licenças em LICENCAS.txt.
+Código: https://github.com/abnercarnizello/navegador-win7, ramo rust-puro-win7. Licenças em LICENCAS.txt.

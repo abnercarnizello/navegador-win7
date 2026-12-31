@@ -236,6 +236,77 @@ index c0ce8ca6..58516d21 100644
                  let (extra, amf) = decoder
                      .parse_single_element(bytes_slice)
                      .map_err(|_| "Error: Invalid object")?;
+diff --git a/core/src/avm2/globals/flash/text/engine/TextLine.as b/core/src/avm2/globals/flash/text/engine/TextLine.as
+index 32e0c605..a6568664 100644
+--- a/core/src/avm2/globals/flash/text/engine/TextLine.as
++++ b/core/src/avm2/globals/flash/text/engine/TextLine.as
+@@ -77,7 +77,23 @@ package flash.text.engine {
+ 
+         public function getAtomIndexAtPoint(stageX:Number, stageY:Number):int {
+             stub_method("flash.text.engine.TextLine", "getAtomIndexAtPoint");
+-            return -1;
++            var count:int = this.atomCount;
++            if (count <= 0) {
++                return -1;
++            }
++            var localX:Number = stageX - this.x;
++            var w:Number = this.textWidth;
++            if (w <= 0) {
++                return 0;
++            }
++            var idx:int = int((localX / w) * count);
++            if (idx < 0) {
++                return 0;
++            }
++            if (idx >= count) {
++                return count - 1;
++            }
++            return idx;
+         }
+ 
+         public function getAtomIndexAtCharIndex(charIndex:int):int {
+@@ -96,12 +112,18 @@ package flash.text.engine {
+ 
+         public function getAtomBounds(index:int):Rectangle {
+             stub_method("flash.text.engine.TextLine", "getAtomBounds");
+-            return new Rectangle(0, 0, 0, 0);
++            var count:int = this.atomCount;
++            var charW:Number = count > 0 ? this.textWidth / count : 0;
++            var xPos:Number = index >= 0 ? index * charW : 0;
++            var asc:Number = this.ascent;
++            var desc:Number = this.descent;
++            return new Rectangle(xPos, -asc, charW, asc + desc);
+         }
+ 
+         public function getAtomCenter(index:int):Number {
+             stub_method("flash.text.engine.TextLine", "getAtomCenter");
+-            return 1.0;
++            var r:Rectangle = this.getAtomBounds(index);
++            return r.x + r.width / 2;
+         }
+ 
+         public function getAtomGraphic(index:int):DisplayObject {
+@@ -111,12 +133,18 @@ package flash.text.engine {
+ 
+         public function getAtomTextBlockBeginIndex(index:int):int {
+             stub_method("flash.text.engine.TextLine", "getAtomTextBlockBeginIndex");
+-            return 0;
++            if (index < 0 || index >= this.rawTextLength) {
++                return this.textBlockBeginIndex;
++            }
++            return this.textBlockBeginIndex + index;
+         }
+ 
+         public function getAtomTextBlockEndIndex(index:int):int {
+             stub_method("flash.text.engine.TextLine", "getAtomTextBlockEndIndex");
+-            return 0;
++            if (index < 0 || index >= this.rawTextLength) {
++                return this.textBlockBeginIndex + this.rawTextLength;
++            }
++            return this.textBlockBeginIndex + index + 1;
+         }
+ 
+         public function getAtomTextRotation(index:int):String {
 diff --git a/core/src/avm2/globals/flash/utils/byte_array.rs b/core/src/avm2/globals/flash/utils/byte_array.rs
 index dffe5e0c..60bff14d 100644
 --- a/core/src/avm2/globals/flash/utils/byte_array.rs
@@ -614,6 +685,38 @@ index 64e42c5d..996a8d07 100644
  #[derive(Debug)]
  pub enum VTableInitError {
      SlotConflict,
+diff --git a/core/src/display_object/text_line.rs b/core/src/display_object/text_line.rs
+index b7899ef2..5507d7f7 100644
+--- a/core/src/display_object/text_line.rs
++++ b/core/src/display_object/text_line.rs
+@@ -290,11 +290,26 @@ impl<'gc> TDisplayObject<'gc> for TextLine<'gc> {
+     fn replace_with(self, _context: &mut UpdateContext<'gc>, _id: CharacterId) {}
+ 
+     fn render_self(self, context: &mut RenderContext<'_, 'gc>) {
++        // TextLine places its origin on the baseline (y=0), whereas EditText draws from top-left with a 2px gutter.
++        let ascent = Twips::from_pixels(self.metrics().0);
++        let offset_y = -ascent - Twips::new(40);
++        context.transform_stack.push(&ruffle_render::transform::Transform {
++            matrix: ruffle_render::matrix::Matrix::translate(Twips::new(-40), offset_y),
++            ..Default::default()
++        });
+         self.0.fallback.render_self(context);
++        context.transform_stack.pop();
+     }
+ 
+     fn self_bounds(self, mode: BoundsMode) -> Rectangle<Twips> {
+-        self.0.fallback.self_bounds(mode)
++        let mut bounds = self.0.fallback.self_bounds(mode);
++        let ascent = Twips::from_pixels(self.metrics().0);
++        let offset_y = -ascent - Twips::new(40);
++        bounds.x_min -= Twips::new(40);
++        bounds.x_max -= Twips::new(40);
++        bounds.y_min += offset_y;
++        bounds.y_max += offset_y;
++        bounds
+     }
+ 
+     fn hit_test_shape(
 diff --git a/core/src/net_connection.rs b/core/src/net_connection.rs
 index 320c75ae..370a3fe1 100644
 --- a/core/src/net_connection.rs
