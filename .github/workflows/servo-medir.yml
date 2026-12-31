@@ -27,7 +27,7 @@ jobs:
           $raiz = (Resolve-Path $s.Pasta).Path.TrimEnd('\') + '\'
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $f = Get-Content motores/supermium.txt | Where-Object { $_ -match '^--' -and $_ -ne '--disable-breakpad' }
-          foreach ($c in @{ n = 'sem-maglev'; f = $f + '--js-flags=--no-maglev' }, @{ n = 'sem-turbofan'; f = $f + '--js-flags=--no-turbofan' }, @{ n = 'sem-sparkplug'; f = $f + '--js-flags=--no-sparkplug' }, @{ n = 'sem-os-dois'; f = $f + '--js-flags=--no-turbofan,--no-maglev' }, @{ n = 'jitless'; f = $f + '--js-flags=--jitless' }) {
+          foreach ($c in @{ n = 'barra-1'; f = $f }, @{ n = 'inocuo-1'; f = $f + '--js-flags=--no-flush-bytecode' }, @{ n = 'barra-2'; f = $f }, @{ n = 'inocuo-2'; f = $f + '--js-flags=--no-flush-bytecode' }, @{ n = 'sem-optguide'; f = @($f) + '--disable-v8-compile-hints' }) {
             $r = "$env:RUNNER_TEMP\$($c.n)"
             Start-Process "${raiz}chrome.exe" -ArgumentList (@("--user-data-dir=$r", '--no-first-run', '--enable-logging') + $c.f + '--app=https://amigoapp.com.br/')
             Start-Sleep 35
