@@ -251,7 +251,7 @@ impl App {
         if let Some(e) = &self.estado {
             return e.clone();
         }
-        let opts = Opts { config_dir: Some(self.perfil.clone()), ..Default::default() };
+        let opts = Opts { config_dir: Some(self.perfil.clone()), multiprocess: true, hard_fail: false, ..Default::default() };
         ligar_estilos();
         let mut prefs = Preferences {
             // O que o Servo já tem, mas deixa desligado, e as páginas de hoje usam. A lista é a do Sanderling.
@@ -687,6 +687,19 @@ fn argumento(nome: &str) -> Option<PathBuf> {
 
 fn main() {
     servo_allocator::save_memory();
+    // O próprio motor abre este programa de novo para cada site, num processo sem direito a arquivo, rede ou janela.
+    let mut args = std::env::args().skip(1);
+    if let (Some("--content-process"), Some(senha)) = (args.next().as_deref(), args.next()) {
+        #[cfg(windows)]
+        sanderling_sandbox::wait_exactly();
+        return servo::run_content_process(senha, || None);
+    }
+    // Carregada tarde pelo build.rs, mas antes de desenhar: assim vale a que estiver ao lado do programa, como o Mesa.
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::LoadLibraryA(c"opengl32.dll".as_ptr().cast());
+        windows_sys::Win32::Media::timeBeginPeriod(1);
+    }
     let (Some(perfil), Some(endereco)) = (argumento("--user-data-dir="), argumento("--app=").and_then(|a| a.into_os_string().into_string().ok())) else {
         return sistema::erro("Este programa é aberto pela barra: use o Navegador.exe.");
     };

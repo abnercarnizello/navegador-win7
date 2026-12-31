@@ -14,7 +14,6 @@ Páginas com Flash abrem com o Ruffle, que está na pasta flash. Nem toda tela e
 
 O QUE ELE AINDA NÃO FAZ
 - Imprimir. Copie o laudo, ou baixe o RTF e imprima pelo Word.
-- Isolar uma página da outra: use só no seu sistema e nos seus geradores.
 
 SE NÃO ABRIR
 Mande o arquivo C:\Navegador\perfil\motor-rust.txt. Ele não guarda endereço nem texto das páginas.
