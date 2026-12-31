@@ -29,6 +29,7 @@ jobs:
       - run: |
           mkdir -p /tmp/p
           export LIBGL_ALWAYS_SOFTWARE=1
-          timeout -s INT 170 xvfb-run -a heaptrack -o /tmp/ht /mnt/t/debug/chrome --user-data-dir=/tmp/p --app=https://amigoapp.com.br/ > /tmp/l 2>&1 || true
+          timeout -s INT 100 xvfb-run -a heaptrack -o /tmp/ht /mnt/t/debug/chrome --user-data-dir=/tmp/p --app=https://amigoapp.com.br/ > /tmp/l 2>&1 || true
           ls -l /tmp/ht*; f=$(ls /tmp/ht.* | head -1)
-          heaptrack_print -f $f -p 0 -a 0 -T 0 -l 1 -n 45 -s 7 2>/dev/null | cut -c1-190 | head -520
+          heaptrack_print -f $f -p 0 -a 0 -T 0 -l 0 -F /tmp/pilhas --flamegraph-cost-type leaked >/dev/null 2>&1; wc /tmp/pilhas
+          awk '$NF > 4000' /tmp/pilhas | xz -9 | base64 -w 4000 | sed 's/^/PILHA /'
