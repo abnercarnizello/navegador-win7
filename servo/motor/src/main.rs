@@ -77,6 +77,26 @@ struct Janela {
     faxina: Cell<Option<Instant>>,
 }
 
+/// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar. Os endereços das páginas vão junto.
+fn relatar_memoria(servo: &Servo) -> Option<Instant> {
+    let arquivo = std::env::var_os("MOTOR_MEMORIA")?;
+    thread_local!(static QUANDO: Cell<Option<Instant>> = const { Cell::new(None) });
+    let (agora, depois) = (Instant::now(), Instant::now() + Duration::from_secs(30));
+    let quando = QUANDO.get().unwrap_or(depois);
+    QUANDO.set(Some(if quando <= agora { depois } else { quando }));
+    if quando <= agora && let Ok(r) = GenericCallback::new(move |r: Result<profile_traits::mem::MemoryReportResult, _>| {
+        let mut t = String::new();
+        for p in r.into_iter().flat_map(|r| r.results) {
+            t += &format!("## processo {} principal={}\n", p.pid, p.is_main_process);
+            p.reports.iter().for_each(|x| t += &format!("{}\t{:?}\t{}\n", x.size / 1024, x.kind, x.path.join("/")));
+        }
+        let _ = std::fs::write(&arquivo, t);
+    }) {
+        servo.create_memory_report(r);
+    }
+    QUANDO.get()
+}
+
 /// O que o Servo avisa no meio do trabalho dele fica guardado e é feito depois: menus e caixas do Windows têm laço de
 /// mensagens próprio e reentrariam no Servo.
 enum Tarefa {
@@ -612,7 +632,8 @@ impl ApplicationHandler<Pedido> for App {
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
         let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
-        let proxima = faxina.into_iter().chain(self.imprimir()).min();
+        let medida = self.estado.as_ref().and_then(|e| relatar_memoria(&e.servo));
+        let proxima = faxina.into_iter().chain(self.imprimir()).chain(medida).min();
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
