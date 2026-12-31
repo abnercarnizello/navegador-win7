@@ -44,7 +44,7 @@ mod win {
     use windows_sys::Win32::System::Pipes::*;
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteW, FOLDERID_Downloads, SHGetKnownFolderPath};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use winit::platform::windows::WindowAttributesExtWindows;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
