@@ -164,18 +164,41 @@ def gn():
         if texto.count('"/ignore:4199",') != 1:
             m.erro("build/config/win/BUILD.gn mudou: não achei onde calar o aviso 4099")
         arq.write_text(texto.replace('"/ignore:4199",', '"/ignore:4099",\n    "/ignore:4199",'), encoding="utf-8")
-    # No Linux o nome do arquivo diferencia maiúscula: o cabeçalho se chama Wow64.h.
-    for nome in ("Wow64_64.cc", "interception.cc"):
-        arq = m.SRC / "sandbox/win/src" / nome
-        texto = arq.read_text(encoding="utf-8")
-        if '"sandbox/win/src/wow64.h"' in texto:
-            arq.write_text(texto.replace("win/src/wow64.h", "win/src/Wow64.h"), encoding="utf-8")
     m.SAIDA.mkdir(parents=True, exist_ok=True)
     (m.SAIDA / "args.gn").write_text(m.le_args(), encoding="utf-8")
     m.roda(m.SRC / "buildtools/linux64/gn", "gen", m.SAIDA, "--fail-on-unused-args", cwd=m.SRC)
 
 
+# Trechos dos patches do Windows 7 que só compilavam num Windows: (arquivo, como está, como fica).
+CONSERTOS = [
+    # No Linux o nome do arquivo diferencia maiúscula: o cabeçalho se chama Wow64.h.
+    ("sandbox/win/src/Wow64_64.cc", '"sandbox/win/src/wow64.h"', '"sandbox/win/src/Wow64.h"'),
+    ("sandbox/win/src/interception.cc", '"sandbox/win/src/wow64.h"', '"sandbox/win/src/Wow64.h"'),
+    # Estes dois também entram em ferramentas que rodam no próprio Linux.
+    ("third_party/libxml/src/threads.c", "\nstatic int fake_pthread_once(", "\n#ifdef HAVE_WIN32_THREADS\nstatic int fake_pthread_once("),
+    ("third_party/libxml/src/threads.c", "        }\n    }\n    return 0;\n}\n\n/**\n * Initialization function",
+     "        }\n    }\n    return 0;\n}\n#endif\n\n/**\n * Initialization function"),
+    ("net/third_party/quiche/src/quiche/common/quiche_ip_address.cc",
+     "const struct in_addr* as_in_addr =\n      reinterpret_cast<const struct in_addr*>(src);",
+     "const unsigned char* as_bytes = reinterpret_cast<const unsigned char*>(src);"),
+    *(("net/third_party/quiche/src/quiche/common/quiche_ip_address.cc", f"as_in_addr->S_un.S_un_b.s_b{n + 1}",
+       f"as_bytes[{n}]") for n in range(4)),
+]
+
+
+def conserta():
+    for nome, antes, depois in CONSERTOS:
+        arq = m.SRC / nome
+        texto = arq.read_text(encoding="utf-8")
+        if depois in texto:
+            continue
+        if texto.count(antes) != 1:
+            m.erro(f"{nome} mudou: não achei o trecho a consertar")
+        arq.write_text(texto.replace(antes, depois), encoding="utf-8")
+
+
 def ninja(alvos):
+    conserta()
     e = ambiente() | {"NINJA_STATUS": "[%f/%t %es] "}
     sys.exit(subprocess.run([m.SRC / "third_party/ninja/ninja", "-C", m.SAIDA, "-k", "200", *alvos], cwd=m.SRC, env=e)
              .returncode)
