@@ -17,11 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         ajustes:
-          - "layout_threads=1"
-          - "js_mem_gc_low_frequency_heap_growth=110;js_mem_gc_malloc_threshold_base_mb=4;js_mem_gc_high_frequency_heap_growth_max=120;js_mem_gc_high_frequency_heap_growth_min=110;js_mem_gc_urgent_threshold_mb=4;js_mem_gc_empty_chunk_count_min=0"
-          - "network_http_cache_disabled=true"
-          - "js_disable_jit=true"
-          - "js_ion_enabled=false"
+          - ""
+          - "js_mem_gc_low_frequency_heap_growth=110;js_mem_gc_malloc_threshold_base_mb=4;js_mem_gc_high_frequency_heap_growth_max=120;js_mem_gc_high_frequency_heap_growth_min=110;js_mem_gc_urgent_threshold_mb=4;js_mem_gc_empty_chunk_count_min=0;network_http_cache_size=4;js_ion_enabled=false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: main, persist-credentials: false }
@@ -32,9 +29,10 @@ jobs:
       - shell: pwsh
         env:
           AJUSTES: ${{ matrix.ajustes }}
-        run: ./ramo/servo/medir.ps1 motor-rust amigo.png https://amigoapp.com.br/
-  # O que pesa na página de entrada, que é pública: imagens e pacotes. E se o Supermium de fato a carrega.
-  pagina:
+        run: |
+          Expand-Archive baixar/*.zip publicado
+          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe motor-rust amigo.png https://amigoapp.com.br/
+  supermium:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -42,30 +40,12 @@ jobs:
         with: { ref: main, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: ramo, persist-credentials: false }
-      - shell: bash
-        run: |
-          "/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --window-size=1280,900 --virtual-time-budget=25000 --dump-dom https://amigoapp.com.br/ > d.html 2>/dev/null || true
-          wc -c d.html
-          python - <<'P'
-          import re, urllib.request, subprocess, urllib.parse
-          d = open('d.html', encoding='utf-8', errors='replace').read()
-          us = set(re.findall(r'(?:src|href)="([^"]+)"', d)) | set(re.findall(r'url\(&quot;([^&]+)&quot;', d))
-          for u in sorted(us):
-              u = urllib.parse.urljoin('https://amigoapp.com.br/', u)
-              if u.startswith('data:') or 'amigo' not in u: continue
-              try:
-                  b = urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=20).read()
-              except Exception as e: print('X', u[:90], e); continue
-              open('x.bin', 'wb').write(b)
-              i = subprocess.run(['magick', 'identify', 'x.bin[0]'], capture_output=True, text=True).stdout[:60] if b[:1] in b'\x89\xffR<G' else ''
-              print(len(b), u.split('?')[0][:110], i)
-          P
       - shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }} # só para o limite de consultas da API
         run: |
           . ferramentas/motores.ps1
           $s = Get-Motores @('supermium64') $env:RUNNER_TEMP
-          ./ramo/servo/medir.ps1 $s.Pasta s.png https://amigoapp.com.br/
-          Get-Process chrome -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle | Format-Table | Out-Host
+          Expand-Archive baixar/*.zip publicado
+          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $s.Pasta s.png https://amigoapp.com.br/ 60
           magick s.png -resize 700x -quality 60 p.jpg; "IMG s $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/p.jpg")))"
