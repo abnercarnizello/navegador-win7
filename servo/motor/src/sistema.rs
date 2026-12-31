@@ -184,6 +184,12 @@ mod win {
         }
     }
 
+    /// Abre no programa que o Windows usa para este tipo de arquivo.
+    pub fn abrir(p: &Path) -> bool {
+        let p = w(&p.to_string_lossy());
+        unsafe { ShellExecuteW(null_mut(), null(), p.as_ptr(), null(), null(), SW_SHOWNORMAL) as usize > 32 }
+    }
+
     /// Janela "Abrir" do Windows. `tipos` são extensões sem ponto.
     pub fn escolher(j: &Window, tipos: &[String]) -> Option<PathBuf> {
         let mut nome = [0u16; 4096];
@@ -289,6 +295,10 @@ mod outro {
     }
     pub fn downloads() -> PathBuf {
         std::env::temp_dir()
+    }
+    pub fn abrir(p: &Path) -> bool {
+        eprintln!("ABRIR {}", p.display());
+        true
     }
     pub fn escolher(_: &Window, tipos: &[String]) -> Option<PathBuf> {
         eprintln!("ESCOLHER {tipos:?}");

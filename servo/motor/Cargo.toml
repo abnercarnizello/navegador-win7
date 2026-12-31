@@ -15,9 +15,13 @@ path = "src/main.rs"
 
 [dependencies]
 euclid = "0.22"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 keyboard-types = "0.8.3"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 sanderling-crypto = { path = "base/crypto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 servo = { version = "=0.9.0", default-features = false, features = ["baked-in-resources", "harfrust", "js_jit", "multiprocess", "subtlecrypto", "webgl"] }
 percent-encoding = "2"
 servo-allocator = { version = "=0.9.0", features = ["use-sanderling-memory"] }
@@ -29,7 +33,7 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 [target.'cfg(windows)'.dependencies]
 sanderling-sandbox = { path = "base/sandbox" }
 windows-sys = { version = "0.61", features = [
-  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem",
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Media", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Storage_Xps",
   "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory",
   "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading",
   "Win32_System_Time", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",

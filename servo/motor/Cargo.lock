@@ -4039,11 +4039,15 @@ name = "motor-rust"
 version = "0.1.0"
 dependencies = [
  "euclid",
+ "flate2",
+ "image",
  "keyboard-types",
  "percent-encoding",
  "rustls",
  "sanderling-crypto",
  "sanderling-sandbox",
+ "serde",
+ "serde_json",
  "servo",
  "servo-allocator",
  "servo-net",

@@ -12,8 +12,8 @@ Apague a pasta motor64 e devolva o nome motor64 à pasta supermium64.
 FLASH
 Páginas com Flash abrem com o Ruffle, que está na pasta flash. Nem toda tela em Flash funciona. Para desligar, apague essa pasta.
 
-O QUE ELE AINDA NÃO FAZ
-- Imprimir. Copie o laudo, ou baixe o RTF e imprima pelo Word.
+IMPRIMIR
+Ctrl+P, ou o botão da própria página, faz um PDF na pasta Downloads e abre no leitor do Windows. Imprima de lá.
 
 SE NÃO ABRIR
 Mande o arquivo C:\Navegador\perfil\motor-rust.txt. Ele não guarda endereço nem texto das páginas.

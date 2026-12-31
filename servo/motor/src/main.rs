@@ -11,8 +11,13 @@
 
 mod baixar;
 mod flash;
+mod imprimir;
 mod sistema;
 mod teclas;
+/// Onde o printing.rs do Sanderling procura a janela.
+mod window {
+    pub use winit::window::Window;
+}
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -78,6 +83,7 @@ enum Tarefa {
     Controle(WebViewId, EmbedderControl),
     Nova(CreateNewWebViewRequest),
     Fecha(WebViewId),
+    Imprime(WebViewId),
 }
 
 struct Estado {
@@ -156,12 +162,19 @@ impl WebViewDelegate for Delegado {
         let Some(j) = self.janela(&w) else { return };
         let Some(e) = j.teclas.borrow_mut().remove(&id) else { return };
         if !r.intersects(InputEventResult::DefaultPrevented | InputEventResult::Consumed) {
+            if e.event.state == KeyState::Down && e.event.modifiers == Modifiers::CONTROL && matches!(&e.event.key, Key::Character(c) if c.eq_ignore_ascii_case("p")) {
+                return self.tarefa(Tarefa::Imprime(w.id()));
+            }
             atalho(&w, &e);
         }
     }
 
     fn notify_crashed(&self, _: WebView, motivo: String, pilha: Option<String>) {
         anotar(&format!("a página caiu: {motivo}\n{}", pilha.unwrap_or_default()));
+    }
+
+    fn notify_print_requested(&self, w: WebView) {
+        self.tarefa(Tarefa::Imprime(w.id()));
     }
 
     fn request_create_new(&self, _: WebView, r: CreateNewWebViewRequest) {
@@ -227,6 +240,7 @@ struct App {
     primeiro: Option<String>,
     despertador: Despertador,
     estado: Option<Rc<Estado>>,
+    impressao: Option<imprimir::Impressao>,
 }
 
 /// Partes do CSS que o Servo não deixa ligar pelas preferências dele.
@@ -373,6 +387,11 @@ impl App {
                         self.fechar(laco, j.window.id());
                     }
                 }
+                Tarefa::Imprime(id) => {
+                    if let (Some(j), None) = (e.da(id), &self.impressao) {
+                        self.impressao = Some(imprimir::Impressao::nova(j.webview.clone(), j.window.clone(), j.contexto.clone()));
+                    }
+                }
                 Tarefa::Controle(id, c) => {
                     if let Some(j) = e.da(id) {
                         controle(&j, c);
@@ -382,9 +401,30 @@ impl App {
         }
     }
 
+    /// Um passo da impressão em curso. Devolve quando voltar.
+    fn imprimir(&mut self) -> Option<Instant> {
+        use imprimir::Passo::*;
+        let e = self.estado.clone()?;
+        let texto = match self.impressao.as_mut()?.passo(&e.servo) {
+            Espera(quando) => return quando,
+            Pronto(titulo, pdf) => match salvar(&sistema::downloads(), &nome_de_arquivo(&format!("{}.pdf", titulo.replace(['/', '\\'], "-"))), &pdf) {
+                Ok(nome) if sistema::abrir(&sistema::downloads().join(&nome)) => None,
+                Ok(nome) => Some(format!("O PDF para imprimir está na pasta Downloads: {nome}")),
+                Err(e) => Some(format!("Não consegui salvar o PDF para imprimir: {e}")),
+            },
+            Falhou(erro) => Some(format!("Não consegui imprimir: {erro}")),
+        };
+        self.impressao = None;
+        if let Some(texto) = texto {
+            let _ = self.despertador.0.send_event(Pedido::Avisa(texto, None));
+        }
+        None
+    }
+
     fn fechar(&mut self, laco: &ActiveEventLoop, id: WindowId) {
         let Some(e) = &self.estado else { return };
         let j = e.janelas.borrow_mut().remove(&id);
+        self.impressao.take_if(|i| j.as_ref().is_some_and(|j| i.da(&j.window)));
         drop(j);
         if e.janelas.borrow().is_empty() {
             // Como no Chrome: o login que o site quis só até fechar não vai para o disco.
@@ -571,7 +611,8 @@ impl ApplicationHandler<Pedido> for App {
     }
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
-        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
+        let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
+        let proxima = faxina.into_iter().chain(self.imprimir()).min();
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -718,7 +759,7 @@ fn main() {
     }));
     sanderling_crypto::provider().install_default().expect("criptografia");
     net::download::set_download_handler(Some(std::sync::Arc::new(baixar::Baixar(laco.create_proxy()))));
-    let mut app = App { perfil, primeiro: Some(endereco), despertador: Despertador(laco.create_proxy()), estado: None };
+    let mut app = App { perfil, primeiro: Some(endereco), despertador: Despertador(laco.create_proxy()), estado: None, impressao: None };
     if let Err(e) = laco.run_app(&mut app) {
         falhar(&format!("O motor parou: {e}"));
     }

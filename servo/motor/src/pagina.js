@@ -1,5 +1,5 @@
 // Completa o que o Servo 0.9 ainda não tem e as páginas usam: copiar com formatação, baixar arquivo, guardar dados numa
-// página do disco e o aviso de impressão.
+// página do disco.
 (() => {
   const M = "\u0001html\u0001"; // o motor separa por esta marca e põe os dois formatos na área de transferência
   const area = navigator.clipboard;
@@ -104,5 +104,4 @@
   });
   olho.observe(document, { childList: true, subtree: true });
 
-  window.print ??= () => alert("Este motor ainda não imprime. Copie o laudo e imprima pelo editor.");
 })();
