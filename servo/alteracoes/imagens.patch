@@ -1,6 +1,8 @@
---- a/decoding.rs
-+++ b/decoding.rs
-@@ -362,11 +362,23 @@
+diff --git a/engine/servo-pixels/decoding.rs b/engine/servo-pixels/decoding.rs
+index 016eac1..69a3312 100644
+--- a/engine/servo-pixels/decoding.rs
++++ b/engine/servo-pixels/decoding.rs
+@@ -484,11 +484,23 @@ where
          return None;
      }
  

@@ -1,0 +1,222 @@
+diff --git a/engine/servo-constellation/constellation.rs b/engine/servo-constellation/constellation.rs
+index dd65ce1..2ebaf75 100644
+--- a/engine/servo-constellation/constellation.rs
++++ b/engine/servo-constellation/constellation.rs
+@@ -7073,8 +7073,19 @@ where
+             let page_id = BrowsingContextId::from(webview_id);
+             let too_far = || {
+                 let mut pages = 0;
++                // navegador-win7: num sistema com moldura, cada tela que passou pelo quadro ficava inteira, até 20.
++                let mut frames = FxHashMap::<BrowsingContextId, usize>::default();
+                 move |(index, diff): &(usize, &SessionHistoryDiff)| {
+-                    let is_too_far = pages >= history_length || *index >= MAX_ALIVE_ENTRIES;
++                    let mut is_too_far = pages >= history_length || *index >= MAX_ALIVE_ENTRIES;
++                    if let SessionHistoryDiff::BrowsingContext {
++                        browsing_context_id,
++                        ..
++                    } = diff
++                    {
++                        let left = frames.entry(*browsing_context_id).or_default();
++                        is_too_far |= *left >= history_length;
++                        *left += 1;
++                    }
+                     if let SessionHistoryDiff::BrowsingContext {
+                         browsing_context_id,
+                         ..
+@@ -7112,7 +7123,7 @@ where
+ 
+     /// Added for Sanderling: lets go of the pages that were left as long ago as
+     /// `keep_left_pages_for`. The history then has only their addresses and how far they were
+-    /// scrolled. A page stays if the user would lose what they have typed there.
++    /// scrolled. A page stays ten times as long if the user would lose what they have typed there.
+     #[servo_tracing::instrument(skip_all)]
+     fn let_go_of_left_pages(&mut self) {
+         self.look_for_left_pages_at = None;
+@@ -7138,11 +7149,12 @@ where
+                     pipeline.browsing_context_id == page_id &&
+                         // Others cannot be loaded again, or not without sending a form again.
+                         matches!(pipeline.url.scheme(), "http" | "https") &&
+-                        pipeline.load_data.method.as_str() == "GET" &&
+-                        !self.has_edits(pipeline),
++                        pipeline.load_data.method.as_str() == "GET",
+                 ) else {
+                     continue;
+                 };
++                // navegador-win7: a página com texto digitado também sai, mais tarde: é o caso da tela de entrada do sistema.
++                let keep_for = if self.has_edits(pipeline) { keep_for * 10 } else { keep_for };
+                 let due_at = left_at + keep_for;
+                 if due_at > now {
+                     next = Some(next.map_or(due_at, |next: Instant| next.min(due_at)));
+diff --git a/engine/servo-script/dom/audio/audiocontext.rs b/engine/servo-script/dom/audio/audiocontext.rs
+index e9ce2ae..89aebdf 100644
+--- a/engine/servo-script/dom/audio/audiocontext.rs
++++ b/engine/servo-script/dom/audio/audiocontext.rs
+@@ -102,6 +102,7 @@ impl AudioContext {
+         let pipeline_id = window.pipeline_id();
+         let context = AudioContext::new_inherited(options, pipeline_id)?;
+         let context = reflect_dom_object_with_proto(cx, Box::new(context), window, proto);
++        window.close_with_page(&context.context.audio_context_impl());
+         context.resume();
+         Ok(context)
+     }
+diff --git a/engine/servo-script/dom/css/styleblock.rs b/engine/servo-script/dom/css/styleblock.rs
+index 79f13fe..52f2d8c 100644
+--- a/engine/servo-script/dom/css/styleblock.rs
++++ b/engine/servo-script/dom/css/styleblock.rs
+@@ -377,10 +377,14 @@ impl StyleBlock {
+             if matches!(owner, StyleSheetListOwner::ShadowRoot(_)) {
+                 owner.invalidate_stylesheets(no_gc);
+             }
+-            let _ = self
++            let key = self
+                 .stylesheetcontents_cache_key
+                 .safe_borrow_mut(no_gc)
+                 .take();
++            // navegador-win7: a folha que ninguém mais usa sai da tabela; senão cada versão de um <style> reescrito ficava.
++            if let Some(key) = key.filter(|key| key.is_uniquely_owned()) {
++                StylesheetContentsCache::remove(key);
++            }
+         }
+     }
+ }
+diff --git a/engine/servo-script/dom/window/window.rs b/engine/servo-script/dom/window/window.rs
+index 72f1b35..8e4ce09 100644
+--- a/engine/servo-script/dom/window/window.rs
++++ b/engine/servo-script/dom/window/window.rs
+@@ -450,6 +450,12 @@ pub(crate) struct Window {
+     #[no_trace]
+     pending_image_callbacks: DomRefCell<FxHashMap<PendingImageId, Vec<PendingImageCallback>>>,
+ 
++    /// navegador-win7: os contextos de áudio desta página, para fechar com ela. O que toca neles segura a página por
++    /// uma `Trusted`, e um contexto que nunca começou não termina sozinho.
++    #[no_trace]
++    #[ignore_malloc_size_of = "weak"]
++    audio_contexts: DomRefCell<Vec<std::sync::Weak<std::sync::Mutex<servo_media::audio::context::AudioContext>>>>,
++
+     /// All of the elements that have an outstanding image request that was
+     /// initiated by layout during a reflow. They are stored in the [`ScriptThread`]
+     /// to ensure that the element can be marked dirty when the image data becomes
+@@ -2877,6 +2883,20 @@ impl Window {
+         // Callbacks may contain `Trusted` references, which are rooted and would
+         // prevent the window from being GCed.
+         self.pending_image_callbacks.borrow_mut().clear();
++        for context in self.audio_contexts.borrow_mut().drain(..) {
++            if let Some(context) = context.upgrade() {
++                let _ = context.lock().unwrap().close();
++            }
++        }
++    }
++
++    pub(crate) fn close_with_page(
++        &self,
++        context: &Arc<std::sync::Mutex<servo_media::audio::context::AudioContext>>,
++    ) {
++        let mut contexts = self.audio_contexts.borrow_mut();
++        contexts.retain(|context| context.strong_count() > 0);
++        contexts.push(Arc::downgrade(context));
+     }
+ 
+     /// <https://drafts.csswg.org/cssom-view/#dom-window-scroll>
+@@ -4818,6 +4838,7 @@ impl Window {
+             #[cfg(feature = "webxr")]
+             webxr_registry,
+             pending_image_callbacks: Default::default(),
++            audio_contexts: Default::default(),
+             pending_layout_images: Default::default(),
+             pending_images_for_rasterization: Default::default(),
+             unminified_css_dir: DomRefCell::new(if unminify_css {
+diff --git a/engine/servo-script/event_loop/script_thread.rs b/engine/servo-script/event_loop/script_thread.rs
+index 3033b77..84a6bbc 100644
+--- a/engine/servo-script/event_loop/script_thread.rs
++++ b/engine/servo-script/event_loop/script_thread.rs
+@@ -1492,10 +1492,8 @@ impl ScriptThread {
+     /// Tidies up when the time that was set for it has come, and sets one when scripts have made
+     /// much since the last time: extensions can work for seconds after their page has loaded.
+     fn tidy_up_after_load(&self, cx: &mut JSContext) {
+-        const MUCH: u32 = 16 << 20;
+         const BUSY: u32 = 2 << 20;
+         const MOST_PUT_OFF: u8 = 8;
+-        const LITTLE: u32 = 128 << 10;
+         const SOON: Duration = Duration::from_secs(1);
+         const LATER: Duration = Duration::from_secs(3);
+ 
+@@ -1505,7 +1503,9 @@ impl ScriptThread {
+             return;
+         }
+         if !self.needs_tidy_up.swap(false, Ordering::Relaxed) {
+-            if heap > self.tidied_heap.get().saturating_add(MUCH) &&
++            // A small heap is quick to look at, and `next_collection` limits how often.
++            let much = (self.tidied_heap.get() / 4).clamp(4 << 20, 16 << 20);
++            if heap > self.tidied_heap.get().saturating_add(much) &&
+                 !self.would_collecting_stop_a_game()
+             {
+                 self.schedule_tidy_up(heap, SOON);
+@@ -1529,6 +1529,7 @@ impl ScriptThread {
+         let is_second_look = self.is_second_look.take();
+         if self.would_collecting_stop_a_game() &&
+             !self.is_settling.get() &&
++            !is_second_look &&
+             !self.has_to_look_again.get() &&
+             self.closed_pages.get() < MAX_CLOSED_PAGES
+         {
+@@ -1546,14 +1547,6 @@ impl ScriptThread {
+             self.is_second_look.set(is_second_look);
+             return;
+         }
+-        if is_second_look &&
+-            self.closed_pages.get() == 0 &&
+-            !self.has_to_look_again.get() &&
+-            heap.abs_diff(self.tidied_heap.get()) <= LITTLE
+-        {
+-            // Scripts have hardly run since the last time, and no frame has gone away.
+-            return;
+-        }
+         let is_busy = heap > self.heap_at_timer.get().saturating_add(BUSY);
+         if is_busy && self.times_put_off.get() < MOST_PUT_OFF {
+             self.times_put_off.set(self.times_put_off.get() + 1);
+@@ -1565,6 +1558,8 @@ impl ScriptThread {
+         if !is_second_look {
+             // Scripts can have been in the middle of something, and let go of what they held then
+             // without making much that is new. An extension that unpacks its lists does this.
++            // The first look also keeps the code of all functions that ran often while the page
++            // loaded, 12 MB for 10 MB of scripts: it goes now, though the heap has not changed.
+             self.schedule_tidy_up(u32::MAX, LATER);
+             self.is_second_look.set(true);
+         }
+@@ -4374,6 +4369,11 @@ impl ScriptThread {
+         // Added for Sanderling: nobody waits for the rest of the page any more.
+         Self::abort_page_fetch(pipeline_id);
+         if let Some(document) = document {
++            // navegador-win7: uma página inteira que saiu é quase toda lixo, e a que ficou pode não fazer mais nada que
++            // chame a coleta. Se a nova ainda carrega, o fim da carga marca outra.
++            if document.window().is_top_level() {
++                self.schedule_tidy_up(u32::MAX, Duration::from_secs(1));
++            }
+             // We should never have a pipeline that's still an incomplete load, but also has a Document.
+             debug_assert!(
+                 !self
+diff --git a/engine/servo/Cargo.toml b/engine/servo/Cargo.toml
+index f37100c..630e54e 100644
+--- a/engine/servo/Cargo.toml
++++ b/engine/servo/Cargo.toml
+@@ -499,7 +499,7 @@ version = "0.2.1"
+ [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies.sanderling-sandbox]
+ path = "../../sandbox"
+ 
+-[target.'cfg(target_os = "linux")'.dependencies.servo-allocator]
++[dependencies.servo-allocator]
+ version = "=0.9.0"
+ 
+ [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies.futures]
+diff --git a/engine/servo/servo.rs b/engine/servo/servo.rs
+index ac2d374..cf0bbbc 100644
+--- a/engine/servo/servo.rs
++++ b/engine/servo/servo.rs
+@@ -1731,6 +1731,7 @@ pub fn run_content_process(token: String, last_error: fn() -> Option<String>) {
+     }
+ 
+     let _js_engine_setup = script::init();
++    servo_allocator::give_back_while_resting();
+ 
+     match unprivileged_content {
+         UnprivilegedContent::ScriptEventLoop(new_event_loop_info) => {

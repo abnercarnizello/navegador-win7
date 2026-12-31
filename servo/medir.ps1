@@ -21,6 +21,10 @@ try {
     $m = Get-Amostra $raiz
     $partes = ($m.detalhe | Group-Object { $_.tipo } | ForEach-Object { "$($_.Count)x $($_.Name) $([math]::Round(($_.Group | ForEach-Object { $_.ws_privado_mb } | Measure-Object -Sum).Sum))" }) -join ', '
     "MEDIDA $(Split-Path $Motor -Leaf) ${Endereco}: $($m.processos) processo(s), $($m.privada_mb) MB privados, $($m.ws_privado_mb) MB na RAM ($partes) $env:AJUSTES"
+    if ($env:MOTOR_MEMORIA) {
+        & "$PSScriptRoot/mapa.ps1" @(Get-ProcessosDe $raiz | ForEach-Object { [int]$_.ProcessId })
+        if (Test-Path $env:MOTOR_MEMORIA) { Get-Content $env:MOTOR_MEMORIA | ForEach-Object { "RELATO $_" }; Remove-Item $env:MOTOR_MEMORIA }
+    }
     $t = [Windows.Forms.SystemInformation]::VirtualScreen
     $b = [Drawing.Bitmap]::new($t.Width, $t.Height)
     [Drawing.Graphics]::FromImage($b).CopyFromScreen($t.Location, [Drawing.Point]::Empty, $t.Size)

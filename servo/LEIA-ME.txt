@@ -1,4 +1,4 @@
-﻿MOTOR EM RUST PARA O NAVEGADOR (WINDOWS 7 DE 64 BITS)
+﻿MOTOR TODO EM RUST PARA O NAVEGADOR (WINDOWS 7 SP1, 10 E 11 DE 64 BITS)
 
 INSTALAR
 1. Feche o Navegador.
@@ -9,12 +9,13 @@ INSTALAR
 VOLTAR AO DE ANTES
 Apague a pasta motor64 e devolva o nome motor64 à pasta supermium64.
 
-O QUE ELE AINDA NÃO FAZ
-- Imprimir. Copie o laudo, ou baixe o RTF e imprima pelo Word.
-- Baixar arquivos que o servidor manda, como PDF. Os que a própria página gera, como o RTF do laudo, ele baixa.
-- Isolar uma página da outra: use só no seu sistema e nos seus geradores.
+FLASH
+Páginas com Flash abrem com o Ruffle, que está na pasta flash. Nem toda tela em Flash funciona. Para desligar, apague essa pasta.
+
+IMPRIMIR
+Ctrl+P, ou o botão da própria página, faz um PDF na pasta Downloads e abre no leitor do Windows. Imprima de lá.
 
 SE NÃO ABRIR
 Mande o arquivo C:\Navegador\perfil\motor-rust.txt. Ele não guarda endereço nem texto das páginas.
 
-Código: https://github.com/abnercarnizello/navegador-win7, ramo servo. Licenças em LICENCAS.txt.
+Código: https://github.com/abnercarnizello/navegador-win7, ramo rust-puro-win7. Licenças em LICENCAS.txt.

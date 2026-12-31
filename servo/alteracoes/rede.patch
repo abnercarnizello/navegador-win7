@@ -1,0 +1,90 @@
+diff --git a/engine/ipc-channel/src/platform/windows/mod.rs b/engine/ipc-channel/src/platform/windows/mod.rs
+index e1433df..1d73989 100644
+--- a/engine/ipc-channel/src/platform/windows/mod.rs
++++ b/engine/ipc-channel/src/platform/windows/mod.rs
+@@ -130,6 +130,8 @@ const MAX_FRAGMENT_SIZE: usize = 64 * 1024;
+ 
+ /// Size of the pipe's write buffer, with excess room for the header.
+ const PIPE_BUFFER_SIZE: usize = MAX_FRAGMENT_SIZE + 4 * 1024;
++/// How much a receiver that waits for a message has ready.
++const WAITING_SIZE: usize = 4 * 1024;
+ 
+ pub fn channel() -> Result<(OsIpcSender, OsIpcReceiver), WinError> {
+     let (receiver, sender) = exchange::new_pipe().unwrap_or_else(make_pipe)?;
+@@ -706,7 +708,9 @@ impl MessageReader {
+         win32_trace!("[$ {:?}] start_read", self.handle);
+ 
+         if self.read_buf.len() == self.read_buf.capacity() {
+-            self.read_buf.reserve(PIPE_BUFFER_SIZE);
++            // navegador-win7: quem só espera não segura 68 KB; são dezenas de receptores.
++            let more = if self.read_buf.is_empty() { WAITING_SIZE } else { PIPE_BUFFER_SIZE };
++            self.read_buf.reserve_exact(more);
+         }
+ 
+         unsafe {
+@@ -947,7 +951,9 @@ impl MessageReader {
+         // consumed, then just set the vector's length to 0.  This
+         // avoids reallocations as in the drain() case, and is
+         // a significant speedup.
+-        if self.read_buf.len() == size {
++        if self.read_buf.len() == size && self.read_buf.capacity() > WAITING_SIZE {
++            self.read_buf = Vec::new();
++        } else if self.read_buf.len() == size {
+             self.read_buf.clear();
+         } else {
+             self.read_buf.drain(0..size);
+diff --git a/engine/servo-net/Cargo.toml b/engine/servo-net/Cargo.toml
+index eb58a8a..01c030e 100644
+--- a/engine/servo-net/Cargo.toml
++++ b/engine/servo-net/Cargo.toml
+@@ -393,6 +393,9 @@ features = [
+     "server-graceful",
+ ]
+ 
++[dependencies.servo-allocator]
++version = "=0.9.0"
++
+ [dev-dependencies.rustls]
+ version = "0.23"
+ features = [
+diff --git a/engine/servo-net/async_runtime.rs b/engine/servo-net/async_runtime.rs
+index 2ba5b24..f57f2aa 100644
+--- a/engine/servo-net/async_runtime.rs
++++ b/engine/servo-net/async_runtime.rs
+@@ -51,6 +51,8 @@ pub fn init_async_runtime() -> Box<dyn AsyncRuntime> {
+                 .unwrap_or(servo_config::pref!(thread_pool_fallback_workers) as usize)
+                 .min(servo_config::pref!(thread_pool_async_runtime_workers_max).max(1) as usize),
+         )
++        // navegador-win7: quem dorme devolve as páginas vazias que só ele alcança.
++        .on_thread_park(|| servo_allocator::rest())
+         .enable_io()
+         .enable_time()
+         .build()
+diff --git a/engine/servo-net/connector.rs b/engine/servo-net/connector.rs
+index 1fc15e9..dc96b35 100644
+--- a/engine/servo-net/connector.rs
++++ b/engine/servo-net/connector.rs
+@@ -809,6 +809,7 @@ fn create_http_client_with_connector(connector: EarlyConnector) -> ServoClient {
+         // limit controls the maximum idle connections per host, which we still don't want to grow
+         // without bound.
+         .pool_max_idle_per_host(6)
++        .pool_idle_timeout(Duration::from_secs(30))
+         .build(connector)
+ }
+ 
+diff --git a/engine/servo-net/resource_thread.rs b/engine/servo-net/resource_thread.rs
+index 696bb4f..a8cec35 100644
+--- a/engine/servo-net/resource_thread.rs
++++ b/engine/servo-net/resource_thread.rs
+@@ -512,6 +512,11 @@ impl ResourceChannelManager {
+                         protocols,
+                     )
+                 },
++                // navegador-win7: nada antes do clique. Sistema antigo tem link que age no GET, como sair ou apagar, e um
++                // arquivo pedido antes do clique seria baixado duas vezes.
++                FetchChannels::Hover(_) => {},
++                FetchChannels::Prefetch if request_builder.destination == Destination::Document => {},
++                #[allow(unreachable_patterns)]
+                 FetchChannels::Hover(since) => {
+                     if let Some(tab) = request_builder.target_webview_id &&
+                         let Some(guesses) = self.link_guesses(http_state)

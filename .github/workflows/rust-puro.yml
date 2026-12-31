@@ -1,62 +1,72 @@
-# Compila o motor em Rust (Servo) e confere se o executável pede algo que o Windows 7 não tem.
-name: servo-motor
+# Compila o motor todo em Rust, confere que não entra C nem C++, e testa com a barra. Não publica nada.
+name: rust-puro
 on:
   push:
-    branches: [servo]
-    paths: ['servo/motor/**', 'servo/*', 'servo/alteracoes/*', '.github/workflows/servo-motor.yml']
+    branches: [rust-puro, rust-puro-win7]
+    paths: ['servo/motor/**', 'servo/*', 'servo/alteracoes/*', 'servo/ruffle/**', '.github/workflows/rust-puro.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: servo-motor
+  group: rust-puro-${{ github.ref_name }}
   cancel-in-progress: false
 env:
-  # As mesmas escolhas do .cargo/config.toml do Servo.
-  RUSTC_BOOTSTRAP: "1"
-  SERVO_STYLE_THREAD_STACK_SIZE_KB: "8192"
-  CC_x86_64_pc_windows_msvc: clang-cl.exe
-  CXX_x86_64_pc_windows_msvc: clang-cl.exe
-  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link.exe
   CARGO_TARGET_DIR: C:\t
   CARGO_INCREMENTAL: "0"
   PYTHONUTF8: "1"
 jobs:
+  # O Ruffle vira WebAssembly, igual em qualquer sistema.
+  flash:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: cache
+        with:
+          path: flash
+          key: flash-${{ hashFiles('servo/flash.sh', 'servo/ruffle/**') }}
+      - name: Compila o Ruffle
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          unset CARGO_TARGET_DIR # é um caminho do Windows
+          export PATH="$(ls -d /opt/hostedtoolcache/node/24*/x64/bin | tail -1):$PATH"
+          bash servo/flash.sh "$RUNNER_TEMP/obra" flash
+          cp "$RUNNER_TEMP/obra/teste/Main.swf" flash/teste.swf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: flash, path: flash }
+
   compila:
+    needs: flash
     runs-on: windows-2022
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          path: principal
-          persist-credentials: false
-      - name: Ferramentas
-        shell: bash
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
-          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
-          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
-          "/c/Program Files/LLVM/bin/clang-cl.exe" --version | head -1; nasm -v || true; df -h /c /d
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: cache
         with:
           path: |
             C:\t
             ~/.cargo/registry
-          key: servo-${{ hashFiles('servo/motor/Cargo.lock') }}-${{ github.run_id }}
+          key: puro-${{ hashFiles('servo/motor/Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
-            servo-${{ hashFiles('servo/motor/Cargo.lock') }}-
-            servo-
-      - name: Bibliotecas alteradas
+            puro-${{ hashFiles('servo/motor/Cargo.lock') }}-
+            puro-
+      - name: Base e conferência
         shell: bash
-        run: bash servo/altera.sh
+        run: |
+          bash servo/altera.sh
+          cd servo/motor && rustup toolchain install && python ../so_rust.py
       - name: Compila
         working-directory: servo/motor
         shell: bash
         run: cargo build --release --locked 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' ; exit ${PIPESTATUS[0]}
+      - name: Importações Windows 7
+        shell: bash
+        run: python servo/importa.py chromium ferramentas /c/t/release/chrome.exe
       - name: Testes
         working-directory: servo/motor
         shell: bash
@@ -67,15 +77,14 @@ jobs:
           path: |
             C:\t
             ~/.cargo/registry
-          key: servo-${{ hashFiles('servo/motor/Cargo.lock') }}-${{ github.run_id }}
-      - name: Pacote e funções do Windows
+          key: puro-${{ hashFiles('servo/motor/Cargo.lock') }}-${{ github.run_id }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: flash, path: flash }
+      - name: Pacote
         shell: bash
         run: |
-          bash servo/empacota.sh /c/t/release motor-rust
-          cp servo/LEIA-ME.txt motor-rust/
+          mkdir motor-rust; cp /c/t/release/chrome.exe motor-rust/; mv flash motor-rust/; rm motor-rust/flash/teste.swf
           (cd servo/motor && python ../licencas.py ../../motor-rust/LICENCAS.txt)
-          python servo/importa.py principal/chromium principal/ferramentas motor-rust/{ucrtbase,vcruntime*,msvcp140,d3dcompiler_47}.dll || true
-          python servo/importa.py principal/chromium principal/ferramentas motor-rust/chrome.exe motor-rust/lib*.dll
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: motor-rust
@@ -93,16 +102,28 @@ jobs:
         with: { path: ramo, persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: motor-rust, path: motor-rust }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: flash, path: flash }
+      # A máquina do GitHub não tem placa de vídeo, e este motor desenha por OpenGL. O Mesa do MSYS2 faz o papel; não vai no pacote.
+      - name: OpenGL por software, só para o teste
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa | tail -2
+          cp /c/msys64/ucrt64/bin/*.dll motor-rust/
       - name: Memória e telas
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }} # só para o limite de consultas da API
         run: |
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          $env:MOTOR_MEMORIA = "$env:RUNNER_TEMP\memoria.txt"
           . ferramentas/motores.ps1
           $s = Get-Motores @('supermium64') $env:RUNNER_TEMP
           python ramo/servo/pesada.py pesada
+          '<!doctype html><title>Flash</title><embed src="flash/teste.swf" width=550 height=400 type="application/x-shockwave-flash">' | Set-Content flash.html
           Start-Process python -WindowStyle Hidden -ArgumentList '-m', 'http.server', 8765, '--bind', '127.0.0.1'
           Expand-Archive baixar/*.zip publicado
+          ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe motor-rust flash.png http://127.0.0.1:8765/flash.html 30
           foreach ($m in @{ n = 'rust'; p = 'motor-rust' }, @{ n = 'supermium'; p = $s.Pasta }) {
             ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $m.p "$($m.n)-amigo.png" https://amigoapp.com.br/
             ./ramo/servo/medir.ps1 publicado/Navegador/Navegador.exe $m.p "$($m.n)-pesada.png" http://127.0.0.1:8765/pesada/index.html 25
@@ -113,6 +134,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }} # só para o limite de consultas da API
         run: |
+          $env:GALLIUM_DRIVER = 'llvmpipe'
           ./ferramentas/fumaca.ps1 publicado/Navegador/Navegador.exe motor-rust -Saida fumaca
       # Só páginas sintéticas e a de entrada, que é pública. No registro, porque dali dá para conferir sem baixar artefato.
       - name: Prints
@@ -121,21 +143,3 @@ jobs:
         run: |
           for f in *.png fumaca/*.png; do [ -f "$f" ] && magick "$f" -resize 1000x -quality 60 p.jpg && echo "IMG $(basename "$f" .png) $(base64 -w0 p.jpg)"; done
 
-  # O zip pronto num ramo só dele, sem histórico: baixa sem conta no GitHub.
-  publica:
-    needs: testa
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: motor-rust, path: motor64 }
-      - env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          mkdir pronto && zip -qr9 pronto/motor-rust-win7.zip motor64 && cp motor64/LEIA-ME.txt pronto/
-          cd pronto && sha256sum motor-rust-win7.zip | tee SHA256SUMS.txt && ls -l
-          git init -q -b servo-pronto && git add .
-          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Motor em Rust, de $GITHUB_SHA"
-          git push -qf "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" servo-pronto

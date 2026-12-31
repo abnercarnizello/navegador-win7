@@ -1,0 +1,356 @@
+diff --git a/engine/servo-paint-api/rendering_context.rs b/engine/servo-paint-api/rendering_context.rs
+index 3d85b05..320f736 100644
+--- a/engine/servo-paint-api/rendering_context.rs
++++ b/engine/servo-paint-api/rendering_context.rs
+@@ -72,6 +72,16 @@ pub trait RenderingContext {
+     /// Sanderling: the address of a function of OpenGL, or null. For what shares pictures with
+     /// it, such as WebGL. The context must be current.
+     fn get_proc_address(&self, name: &str) -> *const c_void;
++    /// navegador-win7: lets the driver drop its shader compiler, which comes back by itself when there is another shader. The context must be
++    /// current.
++    #[expect(unsafe_code)]
++    fn release_shader_compiler(&self) {
++        let release = self.get_proc_address("glReleaseShaderCompiler");
++        if !release.is_null() {
++            // SAFETY: it is this function of OpenGL, which takes nothing, and the context is current.
++            unsafe { std::mem::transmute::<*const c_void, extern "system" fn()>(release)() }
++        }
++    }
+     /// Return the [`RefreshDriver`] for this [`RenderingContext`]. If `None` is returned,
+     /// then the default timer-based [`RefreshDriver`] will be used.
+     fn refresh_driver(&self) -> Option<Rc<dyn RefreshDriver>> {
+@@ -93,6 +103,7 @@ struct SurfmanRenderingContext {
+     device: RefCell<Device>,
+     context: RefCell<Context>,
+     refresh_driver: Option<Rc<dyn RefreshDriver>>,
++    windows: RefCell<Windows>,
+ }
+ 
+ impl Drop for SurfmanRenderingContext {
+@@ -111,9 +122,8 @@ impl SurfmanRenderingContext {
+     ) -> Result<Self, Error> {
+         let device = connection.create_device(adapter)?;
+ 
+-        let flags = ContextAttributeFlags::ALPHA |
+-            ContextAttributeFlags::DEPTH |
+-            ContextAttributeFlags::STENCIL;
++        // navegador-win7: a janela só recebe ladrilhos prontos, e o WebRender tem a profundidade dele nas texturas.
++        let flags = ContextAttributeFlags::ALPHA;
+         let gl_api = connection.gl_api();
+         let version = match &gl_api {
+             GLApi::GLES => surfman::GLVersion { major: 3, minor: 0 },
+@@ -160,6 +170,7 @@ impl SurfmanRenderingContext {
+             device: RefCell::new(device),
+             context: RefCell::new(context),
+             refresh_driver,
++            windows: Default::default(),
+         })
+     }
+ 
+@@ -199,6 +210,34 @@ impl SurfmanRenderingContext {
+             .resize_bound_surface(&mut self.context.borrow_mut(), size)
+     }
+ 
++    fn set_window_aside(&self) -> Result<(), Error> {
++        let mut windows = self.windows.borrow_mut();
++        let surface = self
++            .device
++            .borrow()
++            .unbind_surface_from_context(&mut self.context.borrow_mut())?;
++        if let Some(surface) = surface {
++            let current = windows.current;
++            windows.others.push((current, surface));
++        }
++        Ok(())
++    }
++
++    fn show_window(&self, window: usize) -> Result<(), Error> {
++        if self.windows.borrow().current == window {
++            return Ok(());
++        }
++        self.set_window_aside()?;
++        let mut windows = self.windows.borrow_mut();
++        windows.current = window;
++        let Some(at) = windows.others.iter().position(|(other, _)| *other == window) else {
++            return Ok(());
++        };
++        let (_, surface) = windows.others.swap_remove(at);
++        self.bind_surface(surface)?;
++        self.make_current()
++    }
++
+     fn present_bound_surface(&self) -> Result<(), Error> {
+         self.device
+             .borrow()
+@@ -380,7 +419,27 @@ impl RenderingContext for SoftwareRenderingContext {
+ pub struct WindowRenderingContext {
+     /// The inner size of the window in physical pixels which excludes OS decorations.
+     size: Cell<PhysicalSize<u32>>,
+-    surfman_context: SurfmanRenderingContext,
++    surfman_context: Rc<SurfmanRenderingContext>,
++    /// navegador-win7: which window this is of those that draw with the same context, see [`Self::new_beside`].
++    window: usize,
++}
++
++/// navegador-win7: the windows that draw with one context. It has the surface of one of them at a time.
++#[derive(Default)]
++struct Windows {
++    last: usize,
++    current: usize,
++    others: Vec<(usize, Surface)>,
++}
++
++impl Drop for WindowRenderingContext {
++    fn drop(&mut self) {
++        // The last one leaves it to the context, as ever.
++        if Rc::strong_count(&self.surfman_context) > 1 && self.show_window().is_ok() {
++            let _ = self.take_window();
++            self.surfman_context.windows.borrow_mut().current = 0;
++        }
++    }
+ }
+ 
+ impl WindowRenderingContext {
+@@ -436,10 +495,40 @@ impl WindowRenderingContext {
+ 
+         Ok(Self {
+             size: Cell::new(size),
+-            surfman_context,
++            surfman_context: Rc::new(surfman_context),
++            window: 0,
+         })
+     }
+ 
++    /// navegador-win7: for another window of the same program, which draws with the context of `self`. A context of its own, with the
++    /// same shaders again, takes some 30 MB for each window.
++    pub fn new_beside(
++        &self,
++        window_handle: WindowHandle,
++        size: PhysicalSize<u32>,
++    ) -> Result<Self, Error> {
++        let window = {
++            let mut windows = self.surfman_context.windows.borrow_mut();
++            windows.last += 1;
++            windows.last
++        };
++        // It gets the surface of its own window before anything else, and gives the context back if there is none.
++        let new = Self {
++            size: Cell::new(size),
++            surfman_context: self.surfman_context.clone(),
++            window,
++        };
++        self.surfman_context.set_window_aside()?;
++        self.surfman_context.windows.borrow_mut().current = window;
++        new.set_window(window_handle, size)?;
++        Ok(new)
++    }
++
++    /// navegador-win7: gives the context the surface of this window, if it has that of another.
++    fn show_window(&self) -> Result<(), Error> {
++        self.surfman_context.show_window(self.window)
++    }
++
+     pub fn offscreen_context(
+         self: &Rc<Self>,
+         size: PhysicalSize<u32>,
+@@ -503,10 +592,12 @@ impl WindowRenderingContext {
+ 
+ impl RenderingContext for WindowRenderingContext {
+     fn prepare_for_rendering(&self) {
++        let _ = self.show_window();
+         self.surfman_context.prepare_for_rendering();
+     }
+ 
+     fn read_to_image(&self, source_rectangle: DeviceIntRect) -> Option<RgbaImage> {
++        self.show_window().ok()?;
+         self.surfman_context.read_to_image(source_rectangle)
+     }
+ 
+@@ -515,7 +606,8 @@ impl RenderingContext for WindowRenderingContext {
+     }
+ 
+     fn resize(&self, size: PhysicalSize<u32>) {
+-        match self.surfman_context.resize_bound_surface(size) {
++        let resized = (self.show_window()).and_then(|()| self.surfman_context.resize_bound_surface(size));
++        match resized {
+             Ok(..) => self.size.set(size),
+             Err(error) => warn!("Error resizing surface: {error:?}"),
+         }
+@@ -523,12 +615,14 @@ impl RenderingContext for WindowRenderingContext {
+ 
+     #[servo_tracing::instrument(skip_all, name = "WindowRenderingContext::present")]
+     fn present(&self) {
+-        if let Err(error) = self.surfman_context.present_bound_surface() {
++        let presented = (self.show_window()).and_then(|()| self.surfman_context.present_bound_surface());
++        if let Err(error) = presented {
+             warn!("Error presenting surface: {error:?}");
+         }
+     }
+ 
+     fn make_current(&self) -> Result<(), Error> {
++        self.show_window()?;
+         self.surfman_context.make_current()
+     }
+ 
+diff --git a/engine/servo-paint/paint.rs b/engine/servo-paint/paint.rs
+index 7778303..3ba6bb1 100644
+--- a/engine/servo-paint/paint.rs
++++ b/engine/servo-paint/paint.rs
+@@ -257,6 +257,18 @@ impl Paint {
+         registry.register(&mut webxr_main_thread)
+     }
+ 
++    /// navegador-win7: os shaders de quem já desenha neste contexto.
++    pub(crate) fn shaders_of(
++        &self,
++        gl: &Rc<dyn gleam::gl::Gl>,
++    ) -> Option<webrender::SharedShaders> {
++        self.painters.iter().find_map(|painter| {
++            let painter = painter.try_borrow().ok()?;
++            let same = Rc::ptr_eq(&painter.webrender_gl, gl);
++            same.then(|| painter.webrender_renderer.as_ref().map(|r| r.shaders()))?
++        })
++    }
++
+     pub fn register_rendering_context(
+         &mut self,
+         rendering_context: Rc<dyn RenderingContext>,
+diff --git a/engine/servo-paint/painter.rs b/engine/servo-paint/painter.rs
+index 45c8c4c..0b2b586 100644
+--- a/engine/servo-paint/painter.rs
++++ b/engine/servo-paint/painter.rs
+@@ -192,7 +192,7 @@ pub(crate) struct Painter {
+     pub(crate) wants_warm_up: bool,
+ 
+     /// The GL bindings for webrender
+-    webrender_gl: Rc<dyn gleam::gl::Gl>,
++    pub(crate) webrender_gl: Rc<dyn gleam::gl::Gl>,
+ 
+     /// The last position in the rendered view that the mouse moved over. This becomes `None`
+     /// when the mouse leaves the rendered view.
+@@ -342,6 +342,8 @@ impl Painter {
+                 .expect("Unable to initialize WebRender worker pool."),
+         ));
+ 
++        // navegador-win7: janelas no mesmo contexto usam os mesmos shaders.
++        let shaders = paint.shaders_of(&webrender_gl);
+         let painter_id = PainterId::next();
+         let (mut webrender_renderer, webrender_api_sender) = webrender::create_webrender_instance(
+             webrender_gl.clone(),
+@@ -373,9 +375,22 @@ impl Painter {
+                 render_backend_hooks: Some(Box::new(BoostWebRenderThread)),
+                 scene_builder_hooks: Some(Box::new(BoostWebRenderThread)),
+                 shared_font_namespace: Some(painter_id.into()),
++                // navegador-win7: texturas menores. Os tamanhos de fábrica (2048, 16 MB cada) são para placa com memória
++                // própria; no vídeo do Celeron elas saem da RAM. Quando uma enche, o WebRender cria outra.
++                texture_cache_config: webrender::TextureCacheConfig {
++                    color8_linear_texture_size: 512,
++                    color8_nearest_texture_size: 512,
++                    color8_glyph_texture_size: 512,
++                    alpha8_texture_size: 512,
++                    alpha8_glyph_texture_size: 512,
++                    alpha16_texture_size: 512,
++                },
++                max_shared_surface_size: 1024,
++                picture_tile_size: Some(webrender_api::units::DeviceIntSize::new(256, 256)),
++                upload_pbo_default_size: 256 << 10,
+                 ..Default::default()
+             },
+-            None,
++            shaders.as_ref(),
+         )
+         .expect("Unable to initialize WebRender.");
+ 
+@@ -707,10 +722,20 @@ impl Painter {
+     /// The first frame that needs them makes new ones.
+     pub(crate) fn release_render_targets(&mut self) {
+         self.webrender_api
+-            .send_debug_cmd(DebugCommand::ClearCaches(ClearCache::RENDER_TARGETS));
++            .send_debug_cmd(DebugCommand::ClearCaches(
++                ClearCache::RENDER_TARGETS |
++                    // navegador-win7: imagens e letras já estão desenhadas nos ladrilhos; voltam quando algo mudar.
++                    ClearCache::IMAGES |
++                    ClearCache::GLYPHS |
++                    ClearCache::RENDER_TASKS |
++                    ClearCache::ATLASES,
++            ));
+         let mut transaction = Transaction::new();
+         self.generate_frame(&mut transaction, RenderReasons::empty());
+         self.send_transaction(transaction);
++        if self.rendering_context.make_current().is_ok() {
++            self.rendering_context.release_shader_compiler();
++        }
+     }
+ 
+     fn is_frame_after_release_missing(&self) -> bool {
+diff --git a/engine/servo-paint/web_content_animation.rs b/engine/servo-paint/web_content_animation.rs
+index 7d514c9..364168a 100644
+--- a/engine/servo-paint/web_content_animation.rs
++++ b/engine/servo-paint/web_content_animation.rs
+@@ -20,8 +20,8 @@ use crate::webview_renderer::WebViewRenderer;
+ /// The amount of the time the caret blinks before ceasing, in order to preserve power. User
+ /// activity (a new display list) will reset this.
+ ///
+-/// TODO: This should be controlled by system settings.
+-pub(crate) const CARET_BLINK_TIMEOUT: Duration = Duration::from_secs(30);
++/// navegador-win7: 5 s, como no Windows: cada piscada refaz o que a faxina soltou.
++pub(crate) const CARET_BLINK_TIMEOUT: Duration = Duration::from_secs(5);
+ 
+ /// A struct responsible for managing paint-side animations. Currently this only handles text caret
+ /// blinking, but the idea is that in the future this would handle other types of paint-side
+diff --git a/engine/webrender/src/render_api.rs b/engine/webrender/src/render_api.rs
+index 64c787e..60eef9f 100644
+--- a/engine/webrender/src/render_api.rs
++++ b/engine/webrender/src/render_api.rs
+@@ -942,6 +942,8 @@ bitflags!{
+         const TEXTURE_CACHE = 0b10000;
+         /// Clear render target pool
+         const RENDER_TARGETS = 0b100000;
++        /// navegador-win7: as texturas de imagens e letras, sem os ladrilhos já desenhados.
++        const ATLASES = 0b1000000;
+     }
+ }
+ 
+diff --git a/engine/webrender/src/renderer/mod.rs b/engine/webrender/src/renderer/mod.rs
+index dba3b4e..14f4b75 100644
+--- a/engine/webrender/src/renderer/mod.rs
++++ b/engine/webrender/src/renderer/mod.rs
+@@ -4490,6 +4490,11 @@ impl Renderer {
+     }
+ 
+     // De-initialize the Renderer safely, assuming the GL is still alive and active.
++    /// navegador-win7: for another renderer in the same context.
++    pub fn shaders(&self) -> SharedShaders {
++        self.shaders.clone()
++    }
++
+     pub fn deinit(mut self) {
+         //Note: this is a fake frame, only needed because texture deletion is require to happen inside a frame
+         self.device.begin_frame();
+diff --git a/engine/webrender/src/resource_cache.rs b/engine/webrender/src/resource_cache.rs
+index ce29e8c..2687605 100644
+--- a/engine/webrender/src/resource_cache.rs
++++ b/engine/webrender/src/resource_cache.rs
+@@ -1924,6 +1924,9 @@ impl ResourceCache {
+         if what.contains(ClearCache::TEXTURE_CACHE) {
+             self.texture_cache.clear_all();
+             self.picture_textures.clear(&mut self.texture_cache.pending_updates);
++        } else if what.contains(ClearCache::ATLASES) {
++            self.texture_cache.clear_all();
++            self.has_dropped_render_targets = true;
+         }
+         if what.contains(ClearCache::RENDER_TARGETS) {
+             // Sanderling: the textures only go with the next frame, so there has to be one.
+diff --git a/engine/webrender/src/spatial_tree.rs b/engine/webrender/src/spatial_tree.rs
+index c33a1f9..aef0f74 100644
+--- a/engine/webrender/src/spatial_tree.rs
++++ b/engine/webrender/src/spatial_tree.rs
+@@ -304,6 +304,8 @@ impl SceneSpatialTree {
+                         ScrollFrameKind::PipelineRoot { is_root_pipeline } => {
+                             // Once we encounter a pipeline root, there is no need to look further
+                             if is_root_pipeline {
++                                // navegador-win7: sem área que valha rolar, vale a raiz. Cada campo de texto ganhava ladrilhos só dele.
++                                outermost_scroll_root = self.root_reference_frame_index;
+                                 break;
+                             }
+                         }

@@ -44,7 +44,7 @@ mod win {
     use windows_sys::Win32::System::Pipes::*;
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteW, FOLDERID_Downloads, SHGetKnownFolderPath};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use winit::platform::windows::WindowAttributesExtWindows;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -184,6 +184,12 @@ mod win {
         }
     }
 
+    /// Abre no programa que o Windows usa para este tipo de arquivo.
+    pub fn abrir(p: &Path) -> bool {
+        let p = w(&p.to_string_lossy());
+        unsafe { ShellExecuteW(null_mut(), null(), p.as_ptr(), null(), null(), SW_SHOWNORMAL) as usize > 32 }
+    }
+
     /// Janela "Abrir" do Windows. `tipos` são extensões sem ponto.
     pub fn escolher(j: &Window, tipos: &[String]) -> Option<PathBuf> {
         let mut nome = [0u16; 4096];
@@ -289,6 +295,10 @@ mod outro {
     }
     pub fn downloads() -> PathBuf {
         std::env::temp_dir()
+    }
+    pub fn abrir(p: &Path) -> bool {
+        eprintln!("ABRIR {}", p.display());
+        true
     }
     pub fn escolher(_: &Window, tipos: &[String]) -> Option<PathBuf> {
         eprintln!("ESCOLHER {tipos:?}");
