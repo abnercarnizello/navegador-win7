@@ -1,0 +1,20 @@
+# Por que a tela de entrada do amigoapp fica em branco no Supermium de fábrica neste Windows.
+name: login
+on: { push: { branches: [login-amigoapp] } }
+permissions: { contents: read }
+jobs:
+  login:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - shell: pwsh
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: |
+          . ferramentas/motores.ps1
+          $s = Get-Motores @('supermium64') $env:RUNNER_TEMP
+          ferramentas/login.ps1 $s.Pasta
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: telas, path: login-*.png, retention-days: 3 }
