@@ -27,6 +27,7 @@ enable_widevine = false              # third_party/widevine/cdm/widevine.gni; j�
 proprietary_codecs = false           # build/config/features.gni; já é o padrão. Sem vídeo MP4/H.264
 disable_fieldtrial_testing_config = true  # components/variations/service/BUILD.gn; desliga experimentos de teste
 use_official_google_api_keys = false # google_apis/config.gni
+google_api_key = "no"                # google_apis/BUILD.gn; sem chave, o motor abre com uma faixa de aviso
 
 # NÃO mexer nesta compilação (motivos no CORTES.md):
 #   enable_extensions=false           o gn gen para num assert
