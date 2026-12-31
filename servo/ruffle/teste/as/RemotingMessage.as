@@ -1,0 +1,1 @@
+package { public class RemotingMessage { public var operation:String; public var source:String; public var body:Object; public var clientId:Object; public var destination:String=""; public var headers:Object; public var messageId:String; public var timestamp:Number=0; public var timeToLive:Number=0; } }

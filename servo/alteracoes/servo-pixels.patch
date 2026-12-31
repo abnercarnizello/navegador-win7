@@ -1,0 +1,32 @@
+diff --git a/engine/servo-pixels/decoding.rs b/engine/servo-pixels/decoding.rs
+index 016eac1..69a3312 100644
+--- a/engine/servo-pixels/decoding.rs
++++ b/engine/servo-pixels/decoding.rs
+@@ -484,11 +484,23 @@ where
+         return None;
+     }
+ 
+-    // Coalesce the frame data into one single shared memory region.
+-    let mut bytes = Vec::with_capacity(total_number_of_bytes);
+-    for frame in frame_data {
+-        bytes.extend_from_slice(frame.buffer());
++    // navegador-win7: uma animação de "carregando" de 70 KB vira 30 MB de quadros, guardados aqui, no WebRender e na placa
++    // de vídeo. Acima de 4 MB, fica um quadro a cada `passo`, com a duração somada.
++    let passo = total_number_of_bytes.div_ceil(4 << 20).max(1);
++    let mut bytes = Vec::with_capacity(total_number_of_bytes / passo);
++    let mut mantidos: Vec<ImageFrame> = Vec::new();
++    for (n, (mut frame, dados)) in frames.into_iter().zip(frame_data).enumerate() {
++        if n % passo == 0 {
++            let inicio = bytes.len();
++            bytes.extend_from_slice(dados.buffer());
++            frame.byte_range = inicio..bytes.len();
++            mantidos.push(frame);
++        } else if let Some(ultimo) = mantidos.last_mut() {
++            ultimo.delay = ultimo.delay.zip(frame.delay).map(|(a, b)| a + b);
++        }
+     }
++    bytes.shrink_to_fit();
++    let frames = mantidos;
+ 
+     Some(RasterImage {
+         metadata: ImageMetadata { width, height },

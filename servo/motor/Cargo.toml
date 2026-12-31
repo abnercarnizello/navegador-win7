@@ -20,6 +20,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 sanderling-crypto = { path = "base/crypto" }
 servo = { version = "=0.9.0", default-features = false, features = ["baked-in-resources", "harfrust", "js_jit", "multiprocess", "subtlecrypto", "webgl"] }
 servo-allocator = { version = "=0.9.0", features = ["use-sanderling-memory"] }
+stylo_static_prefs = "0.25"
 url = "2"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 

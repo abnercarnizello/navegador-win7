@@ -1,0 +1,1 @@
+package { import flash.utils.*; public class AcknowledgeMessageExt extends AcknowledgeMessage implements IExternalizable { public function readExternal(i:IDataInput):void{} public function writeExternal(o:IDataOutput):void{} } }

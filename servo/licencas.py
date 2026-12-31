@@ -20,6 +20,6 @@ with open(sys.argv[1], "w", encoding="utf-8-sig", newline="\r\n") as s:
     s.write("Motor em Rust: MPL-2.0. Código: https://github.com/abnercarnizello/navegador-win7, ramo rust-puro.\n"
             "Feito sobre o Sanderling (MIT; motor de JavaScript BSD-3-Clause; partes do Servo MPL-2.0): https://github.com/sanderlingbrowser/sanderling, "
             "no commit que está em servo/altera.sh.\nO Sanderling parte do Servo (MPL-2.0): https://github.com/servo/servo.\n"
-            "O Flash é do Ruffle (MIT ou Apache-2.0): https://github.com/ruffle-rs/ruffle.\nAs demais bibliotecas, com suas licenças:\n")
+            "O Flash é do Ruffle (MIT ou Apache-2.0), com as mudanças de servo/ruffle: https://github.com/ruffle-rs/ruffle. Partes dele: flash-lso (MIT, CUB3D), nihav-vp6 (MIT, Kostya Shishkov) e um recorte da fonte Noto Sans (OFL-1.1).\nAs demais bibliotecas, com suas licenças:\n")
     for texto, nomes in textos.items():
         s.write("\n" + "=" * 78 + "\n" + "\n".join(dict.fromkeys(nomes)) + "\n" + "-" * 78 + "\n" + texto + "\n")

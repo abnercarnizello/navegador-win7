@@ -1,0 +1,1 @@
+package { public class ErrorMessage extends AcknowledgeMessage { public var faultCode:String; public var faultString:String; public var faultDetail:String; public var rootCause:Object; public var extendedData:Object; } }

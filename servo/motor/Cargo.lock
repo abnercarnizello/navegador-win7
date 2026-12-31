@@ -3998,6 +3998,7 @@ dependencies = [
  "sanderling-crypto",
  "servo",
  "servo-allocator",
+ "stylo_static_prefs",
  "url",
  "windows-sys 0.61.2",
  "winit",

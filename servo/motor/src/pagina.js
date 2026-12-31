@@ -27,8 +27,9 @@
         if (s) { e.preventDefault(); enviar(...s); }
       }
     });
-    Document.prototype.execCommand ??= function (comando) {
-      if (String(comando).toLowerCase() !== "copy") return false;
+    const comandar = Document.prototype.execCommand;
+    Document.prototype.execCommand = function (comando, ...resto) {
+      if (String(comando).toLowerCase() !== "copy") return comandar?.call(this, comando, ...resto) ?? false;
       const antes = !!selecao();
       const e = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
       (this.activeElement ?? this).dispatchEvent(e);

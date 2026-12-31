@@ -1,0 +1,157 @@
+diff --git a/flash-lso/src/amf0/read.rs b/flash-lso/src/amf0/read.rs
+index 01ca16d..506ae7b 100644
+--- a/flash-lso/src/amf0/read.rs
++++ b/flash-lso/src/amf0/read.rs
+@@ -90,7 +90,7 @@ pub struct AMF0Decoder {
+     cache: Vec<Value>,
+ 
+     #[cfg(feature = "amf3")]
+-    amf3_decoder: amf3::read::AMF3Decoder,
++    pub(crate) amf3_decoder: amf3::read::AMF3Decoder,
+ }
+ 
+ impl AMF0Decoder {
+diff --git a/flash-lso/src/amf3/read.rs b/flash-lso/src/amf3/read.rs
+index 9653fd5..3a90543 100644
+--- a/flash-lso/src/amf3/read.rs
++++ b/flash-lso/src/amf3/read.rs
+@@ -352,6 +352,7 @@ impl AMF3Decoder {
+         self.object_id += 1;
+ 
+         // Class def
++        let external_id = ObjectId(self.object_id - 1);
+         let (i, class_def) = self.parse_class_def(length, i)?;
+ 
+         if let Value::Object { id: _, data } = &mut obj {
+@@ -370,6 +371,7 @@ impl AMF3Decoder {
+                 i = j;
+                 //TODO: should it be possible to have both dynamic and external together
+                 let value = Value::Custom(CustomObjectValue {
++                    id: external_id,
+                     elements: external_elements,
+                     dynamic_elements: Vec::new(),
+                     class_definition: class_def.clone(),
+diff --git a/flash-lso/src/amf3/write.rs b/flash-lso/src/amf3/write.rs
+index 56562a4..3fda008 100644
+--- a/flash-lso/src/amf3/write.rs
++++ b/flash-lso/src/amf3/write.rs
+@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, HashMap};
+ use std::io::Result;
+ use std::io::Write;
+ 
++/// The name of an external element that holds bytes to write as they are
++pub const RAW_EXTERNAL: &str = "\0raw";
++
+ /// Handles encoding AMF3
+ #[derive(Default)]
+ pub struct AMF3Encoder {
+@@ -341,7 +344,15 @@ impl AMF3Encoder {
+                     self,
+                 ))?;
+             } else {
+-                unimplemented!();
++                // No encoder: the elements in order. A `ByteArray` holds what the class wrote itself.
++                for element in custom_props.unwrap_or_default() {
++                    match &element.value {
++                        Value::ByteArray(bytes) if element.name == RAW_EXTERNAL => {
++                            writer.write_all(bytes)?
++                        }
++                        value => self.write_value_element(writer, value)?,
++                    }
++                }
+             }
+         }
+ 
+@@ -420,7 +431,15 @@ impl AMF3Encoder {
+                     self,
+                 ))?;
+             } else {
+-                unimplemented!();
++                // No encoder: the elements in order. A `ByteArray` holds what the class wrote itself.
++                for element in custom_props.unwrap_or_default() {
++                    match &element.value {
++                        Value::ByteArray(bytes) if element.name == RAW_EXTERNAL => {
++                            writer.write_all(bytes)?
++                        }
++                        value => self.write_value_element(writer, value)?,
++                    }
++                }
+             }
+         }
+         if !def.attributes.contains(Attribute::External) {
+@@ -704,7 +723,7 @@ impl AMF3Encoder {
+ 
+             Value::Custom(c) => self.write_object_element(
+                 writer,
+-                ObjectId::INVALID,
++                c.id,
+                 &c.dynamic_elements,
+                 Some(&c.elements),
+                 &Some(c.class_definition.clone()),
+diff --git a/flash-lso/src/extra/flex/read.rs b/flash-lso/src/extra/flex/read.rs
+index d2e9068..865fdd0 100644
+--- a/flash-lso/src/extra/flex/read.rs
++++ b/flash-lso/src/extra/flex/read.rs
+@@ -118,7 +118,7 @@ fn parse_abstract_message<'a>(i: &'a [u8], amf3: &mut AMF3Decoder) -> AMFResult<
+ 
+         if (flags >> reserved) != 0 {
+             for j in reserved..6 {
+-                if (flags >> j) != 0 {
++                if (flags >> j) & 1 != 0 {
+                     let (jj, value) = amf3.parse_single_element(k)?;
+                     elements.push(Element {
+                         name: format!("children_{j}"),
+@@ -295,6 +295,7 @@ pub fn register_decoders(decoder: &mut AMF3Decoder) {
+     }
+     decoder.register_custom_decoder::<FlexAsyncMessageParser>("flex.messaging.io.AsyncMessage");
+     decoder.register_custom_decoder::<FlexAsyncMessageParser>("flex.messaging.io.AsyncMessageExt");
++    decoder.register_custom_decoder::<FlexAsyncMessageParser>("DSA");
+ 
+     #[derive(Default)]
+     struct FlexAcknowledgeMessageParser;
+@@ -311,6 +312,7 @@ pub fn register_decoders(decoder: &mut AMF3Decoder) {
+     );
+     decoder
+         .register_custom_decoder::<FlexAcknowledgeMessageParser>("flex.messaging.io.ErrorMessage");
++    decoder.register_custom_decoder::<FlexAcknowledgeMessageParser>("DSK");
+ 
+     #[derive(Default)]
+     struct FlexCommandMessageParser;
+@@ -322,6 +324,7 @@ pub fn register_decoders(decoder: &mut AMF3Decoder) {
+     decoder.register_custom_decoder::<FlexCommandMessageParser>("flex.messaging.io.CommandMessage");
+     decoder
+         .register_custom_decoder::<FlexCommandMessageParser>("flex.messaging.io.CommandMessageExt");
++    decoder.register_custom_decoder::<FlexCommandMessageParser>("DSC");
+ 
+     #[derive(Default)]
+     struct FlexArrayCollectionParser;
+diff --git a/flash-lso/src/packet/read.rs b/flash-lso/src/packet/read.rs
+index b72175a..3d3eabe 100644
+--- a/flash-lso/src/packet/read.rs
++++ b/flash-lso/src/packet/read.rs
+@@ -36,7 +36,10 @@ fn parse_message(i: &[u8]) -> AMFResult<'_, Message> {
+     let (i, target_uri) = amf0::read::parse_string(i)?;
+     let (i, response_uri) = amf0::read::parse_string(i)?;
+     let (i, _length) = be_u32(i)?;
+-    let (i, contents) = AMF0Decoder::default().parse_single_element(i)?;
++    let mut decoder = AMF0Decoder::default();
++    #[cfg(feature = "flex")]
++    crate::extra::flex::read::register_decoders(&mut decoder.amf3_decoder);
++    let (i, contents) = decoder.parse_single_element(i)?;
+ 
+     Ok((
+         i,
+diff --git a/flash-lso/src/types/value.rs b/flash-lso/src/types/value.rs
+index 53a65f8..95638b1 100644
+--- a/flash-lso/src/types/value.rs
++++ b/flash-lso/src/types/value.rs
+@@ -16,6 +16,9 @@ pub struct ObjectValue {
+ #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct CustomObjectValue {
++    /// The id of this object, for references to it
++    pub id: ObjectId,
++
+     /// The external elements
+     pub elements: Vec<Element>,
+     /// The dynamic elements

@@ -226,14 +226,53 @@ struct App {
     estado: Option<Rc<Estado>>,
 }
 
+/// Partes do CSS que o Servo não deixa ligar pelas preferências dele.
+fn ligar_estilos() {
+    stylo_static_prefs::set_pref!("layout.css.svg-properties.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.at-scope.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.counters.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.style-queries.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.transform-box.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.appearance.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.text-overflow.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.line-clamp.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.display-webkit-box.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.text-wrap-style.balance.enabled", true);
+}
+
 impl App {
     fn ligar(&mut self) -> Rc<Estado> {
         if let Some(e) = &self.estado {
             return e.clone();
         }
         let opts = Opts { config_dir: Some(self.perfil.clone()), ..Default::default() };
+        ligar_estilos();
         let mut prefs = Preferences {
+            // O que o Servo já tem, mas deixa desligado, e as páginas de hoje usam. A lista é a do Sanderling.
+            dom_adoptedstylesheet_enabled: true,
             dom_async_clipboard_enabled: true,
+            dom_composition_event_enabled: true,
+            dom_entries_api_enabled: true,
+            dom_exec_command_enabled: true,
+            dom_fontface_enabled: true,
+            dom_indexeddb_enabled: true,
+            dom_intersection_observer_enabled: true,
+            dom_offscreen_canvas_enabled: true,
+            dom_permissions_enabled: true,
+            dom_storage_manager_api_enabled: true,
+            dom_visual_viewport_enabled: true,
+            dom_web_animations_enabled: true,
+            dom_webgl2_enabled: true, // sem ele o Ruffle não desenha telas em Flex
+            layout_css_aspect_ratio_enabled: true,
+            layout_css_backdrop_filter_enabled: true,
+            layout_css_container_queries_enabled: true,
+            layout_css_font_variations_enabled: true,
+            layout_css_webkit_text_fill_color_enabled: true,
+            user_agent: UserAgentPlatform::default().to_user_agent_string().replace("Servo/", "Gecko/20100101 Servo/"),
+            session_history_max_length: 1,
             // Dois núcleos e 2 GB: menos linhas de layout e memória devolvida cedo.
             layout_threads: 1,
             js_mem_gc_compacting_enabled: true,
