@@ -35,3 +35,13 @@ jobs:
           ls -l /tmp/ht*; f=$(ls /tmp/ht.* | head -1)
           heaptrack_print -f $f -p 0 -a 0 -T 0 -l 0 -F /tmp/pilhas --flamegraph-cost-type leaked >/dev/null 2>&1; wc /tmp/pilhas
           awk '$NF > 4000' /tmp/pilhas | xz -9 | base64 -w 4000 | sed 's/^/PILHA /'
+      - run: |
+          curl -sL --compressed https://amigoapp.com.br/ -o /tmp/i.html
+          python3 -I - <<'P'
+          import re,urllib.request as u,urllib.parse as q
+          b='https://amigoapp.com.br/'; h=open('/tmp/i.html').read()
+          for c in re.findall(r'href=["\']?([^"\' >]+\.css[^"\' >]*)',h):
+              t=u.urlopen(u.Request(q.urljoin(b,c),headers={'User-Agent':'Mozilla/5.0'})).read().decode('utf8','replace')
+              print('CSS',c[-60:],len(t))
+              for f in re.findall(r'@font-face\s*{([^}]*)}',t): print('  FONTE',' | '.join(re.findall(r'(?:font-family|font-weight|font-style|unicode-range):[^;]{0,60}',f)),re.findall(r'url\(([^)]{0,90})',f)[:4])
+          P

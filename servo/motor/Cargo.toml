@@ -37,6 +37,7 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 # Quatro bibliotecas com mudanças pequenas para gastar menos memória; ../altera.sh as prepara a partir de ../alteracoes.
 [patch.crates-io]
 servo-fonts = { path = "alterado/servo-fonts" }
+servo-paint = { path = "alterado/servo-paint" }
 servo-pixels = { path = "alterado/servo-pixels" }
 servo-script = { path = "alterado/servo-script" }
 stylo = { path = "alterado/stylo" }

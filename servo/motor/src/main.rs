@@ -68,7 +68,8 @@ struct Janela {
     mouse: Cell<DevicePoint>,
     teclas: RefCell<HashMap<InputEventId, KeyboardEvent>>,
     /// Quando devolver a memória que a página já não usa: a coleta para a página por um instante, então espera uma folga.
-    faxina: Cell<Option<Instant>>,
+    /// Quando compactar, e se falta a segunda passada: a primeira manda comprimir os scripts, a segunda solta o original.
+    faxina: Cell<Option<(Instant, bool)>>,
 }
 
 /// O que o Servo avisa no meio do trabalho dele fica guardado e é feito depois: menus e caixas do Windows têm laço de
@@ -142,7 +143,7 @@ impl WebViewDelegate for Delegado {
 
     fn notify_load_status_changed(&self, w: WebView, s: LoadStatus) {
         let (LoadStatus::Complete, Some(j), Some(e)) = (s, self.janela(&w), self.estado()) else { return };
-        j.faxina.set(Some(Instant::now() + Duration::from_secs(5)));
+        j.faxina.set(Some((Instant::now() + Duration::from_secs(5), true)));
         // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
         e.servo.network_manager().clear_cache();
     }
@@ -511,15 +512,16 @@ impl ApplicationHandler<Pedido> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         let Some(e) = &self.estado else { return };
         for j in e.janelas.borrow().values() {
-            if j.faxina.get().is_some_and(|t| t <= Instant::now()) {
-                j.faxina.set(None);
+            let agora = Instant::now();
+            if let Some((_, falta)) = j.faxina.get().filter(|f| f.0 <= agora) {
+                j.faxina.set(falta.then(|| (agora + Duration::from_secs(5), false)));
                 j.webview.evaluate_javascript(COMPACTAR, |_| {});
             }
         }
     }
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
-        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
+        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).map(|f| f.0).min());
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -535,7 +537,7 @@ impl ApplicationHandler<Pedido> for App {
         let Some(j) = e.janelas.borrow().get(&id).cloned() else { return };
         let w = &j.webview;
         if matches!(evento, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) {
-            j.faxina.set(Some(Instant::now() + Duration::from_secs(30)));
+            j.faxina.set(Some((Instant::now() + Duration::from_secs(30), true)));
         }
         match evento {
             WindowEvent::CloseRequested => return self.fechar(laco, id),
