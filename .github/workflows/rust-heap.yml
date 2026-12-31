@@ -1,0 +1,31 @@
+# Temporário: perfil de memória da tela de entrada, que é pública. Sai com o fim da revisão de RAM.
+name: rust-heap
+on:
+  push:
+    branches: [rust-puro]
+    paths: ['servo/diag/**', '.github/workflows/rust-heap.yml']
+permissions:
+  contents: read
+concurrency: { group: rust-heap, cancel-in-progress: true }
+jobs:
+  heap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            servo/motor/target
+            ~/.cargo/registry
+          key: heap-${{ github.run_id }}
+          restore-keys: heap-
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 libgles2 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 imagemagick >/dev/null
+          bash servo/diag/heap.sh
+      - run: |
+          B=$PWD/servo/motor/target/release/chrome; (Xvfb :9 -screen 0 1366x768x24 &) ; export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1; mkdir -p /tmp/heap /tmp/p; sleep 2
+          timeout 75 $B --user-data-dir=/tmp/p --app=https://amigoapp.com.br/ >/tmp/log 2>&1 & sleep 68; import -window root /tmp/t.png; wait || true
+          for f in $(ls /tmp/heap/c.[0-9]*); do echo "== $f"; python3 servo/diag/sym.py $f ${f/c./c.maps.} $B 5 90; done
+          convert /tmp/t.png -resize 900x -quality 50 /tmp/t.jpg; echo "IMG heap $(base64 -w0 /tmp/t.jpg)"
