@@ -30,6 +30,7 @@ jobs:
       - name: Compila o Ruffle
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: |
+          unset CARGO_TARGET_DIR # é um caminho do Windows
           export PATH="$(ls -d /opt/hostedtoolcache/node/24*/x64/bin | tail -1):$PATH"
           bash servo/flash.sh "$RUNNER_TEMP/obra" flash
           cp "$RUNNER_TEMP/obra/teste/Main.swf" flash/teste.swf
