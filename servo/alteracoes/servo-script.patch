@@ -1,0 +1,24 @@
+--- a/event_loop/script_thread.rs
++++ b/event_loop/script_thread.rs
+@@ -4653,6 +4653,21 @@
+             return;
+         };
+ 
++        // navegador-win7: só o programa que embute o Servo chega aqui, nunca a página. Coleta que compacta: devolve o espaço
++        // vazio, solta o código compilado sem uso e comprime o texto dos scripts.
++        if script == "\u{1}compactar\u{1}" {
++            unsafe {
++                js::rust::wrappers2::PrepareForFullGC(cx);
++                js::rust::wrappers2::NonIncrementalGC(cx, js::jsapi::GCOptions::Shrink, GCReason::API);
++            }
++            let _ = self.senders.pipeline_to_constellation_sender.send((
++                webview_id,
++                pipeline_id,
++                ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation_id, Ok(embedder_traits::JSValue::Undefined)),
++            ));
++            return;
++        }
++
+         let global_scope = window.as_global_scope();
+         let mut realm = enter_auto_realm(cx, global_scope);
+         let cx = &mut realm.current_realm();

@@ -1,0 +1,14 @@
+--- a/font_context.rs
++++ b/font_context.rs
+@@ -1476,7 +1476,10 @@
+         );
+ 
+         let font_data = match fontsan::process(&font_data) {
+-            Ok(bytes) => FontData::from_vec(bytes),
++            Ok(mut bytes) => {
++                bytes.shrink_to_fit(); // navegador-win7: como em construct_web_font_from_data
++                FontData::from_vec(bytes)
++            },
+             Err(error) => {
+                 debug!(
+                     "Sanitiser rejected web font url={:?} with {error:?}",

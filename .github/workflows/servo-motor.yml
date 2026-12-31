@@ -3,7 +3,7 @@ name: servo-motor
 on:
   push:
     branches: [servo]
-    paths: ['servo/motor/**', 'servo/*', '.github/workflows/servo-motor.yml']
+    paths: ['servo/motor/**', 'servo/*', 'servo/alteracoes/*', '.github/workflows/servo-motor.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,7 +47,12 @@ jobs:
             C:\t
             ~/.cargo/registry
           key: servo-${{ hashFiles('servo/motor/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: servo-${{ hashFiles('servo/motor/Cargo.lock') }}-
+          restore-keys: |
+            servo-${{ hashFiles('servo/motor/Cargo.lock') }}-
+            servo-
+      - name: Bibliotecas alteradas
+        shell: bash
+        run: bash servo/altera.sh
       - name: Compila
         working-directory: servo/motor
         shell: bash

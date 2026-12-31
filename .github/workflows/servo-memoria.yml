@@ -23,7 +23,9 @@ jobs:
           path: |
             /mnt/t
             ~/.cargo/registry
-          key: perfil-${{ hashFiles('servo/motor/Cargo.lock') }}
+          key: perfil-${{ hashFiles('servo/motor/Cargo.lock', 'servo/alteracoes/*') }}
+          restore-keys: perfil-
+      - run: bash servo/altera.sh
       - working-directory: servo/motor
         run: cargo build --locked 2>&1 | tail -3
       - run: |

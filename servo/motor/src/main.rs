@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use euclid::Scale;
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -26,8 +27,8 @@ use servo::*;
 use url::Url;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event::{ElementState, StartCause, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, Window, WindowId};
@@ -39,6 +40,8 @@ const MARCA: &str = "\u{1}html\u{1}";
 /// Recados do pagina.js ao motor, por prompt(), que é síncrono: ler o guardado, guardar, baixar.
 const LE: &str = "\u{1}le\u{1}";
 const GUARDA: &str = "\u{1}guarda\u{1}";
+/// Pedido ao servo-script alterado: coleta que compacta. Só este programa consegue fazer.
+const COMPACTAR: &str = "\u{1}compactar\u{1}";
 const BAIXA: &str = "\u{1}baixa\u{1}";
 
 enum Pedido {
@@ -64,6 +67,8 @@ struct Janela {
     webview: WebView,
     mouse: Cell<DevicePoint>,
     teclas: RefCell<HashMap<InputEventId, KeyboardEvent>>,
+    /// Quando devolver a memória que a página já não usa: a coleta para a página por um instante, então espera uma folga.
+    faxina: Cell<Option<Instant>>,
 }
 
 /// O que o Servo avisa no meio do trabalho dele fica guardado e é feito depois: menus e caixas do Windows têm laço de
@@ -133,6 +138,13 @@ impl WebViewDelegate for Delegado {
             Cursor::NsResize | Cursor::NResize | Cursor::SResize | Cursor::RowResize => CursorIcon::NsResize,
             _ => CursorIcon::Default,
         });
+    }
+
+    fn notify_load_status_changed(&self, w: WebView, s: LoadStatus) {
+        let (LoadStatus::Complete, Some(j), Some(e)) = (s, self.janela(&w), self.estado()) else { return };
+        j.faxina.set(Some(Instant::now() + Duration::from_secs(5)));
+        // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
+        e.servo.network_manager().clear_cache();
     }
 
     fn notify_closed(&self, w: WebView) {
@@ -290,7 +302,7 @@ impl App {
         webview.set_focused(true);
         window.set_visible(true);
         window.focus_window();
-        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default() };
+        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default() };
         estado.janelas.borrow_mut().insert(window.id(), Rc::new(j));
         anotar("janela aberta");
     }
@@ -496,6 +508,21 @@ impl ApplicationHandler<Pedido> for App {
         }
     }
 
+    fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
+        let Some(e) = &self.estado else { return };
+        for j in e.janelas.borrow().values() {
+            if j.faxina.get().is_some_and(|t| t <= Instant::now()) {
+                j.faxina.set(None);
+                j.webview.evaluate_javascript(COMPACTAR, |_| {});
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
+        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).min());
+        laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
     fn user_event(&mut self, laco: &ActiveEventLoop, p: Pedido) {
         if let Pedido::Abre(u) = p {
             self.abrir_endereco(laco, &u);
@@ -507,6 +534,9 @@ impl ApplicationHandler<Pedido> for App {
         let Some(e) = self.estado.clone() else { return };
         let Some(j) = e.janelas.borrow().get(&id).cloned() else { return };
         let w = &j.webview;
+        if matches!(evento, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) {
+            j.faxina.set(Some(Instant::now() + Duration::from_secs(30)));
+        }
         match evento {
             WindowEvent::CloseRequested => return self.fechar(laco, id),
             WindowEvent::RedrawRequested => {
