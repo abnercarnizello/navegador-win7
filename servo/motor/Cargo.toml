@@ -1,0 +1,49 @@
+[package]
+name = "motor-rust"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Motor de páginas em Rust (Servo) para a barra do navegador-win7"
+publish = false
+
+# O nome e os argumentos são os do Chromium: a barra acha e abre este motor sem mudar nada nela.
+[[bin]]
+name = "chrome"
+path = "src/main.rs"
+
+[workspace]
+
+[dependencies]
+euclid = "0.22"
+keyboard-types = "0.8.3"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
+servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "harfrust", "js_jit"] }
+url = "2"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(windows)'.dependencies]
+servo = { version = "=0.9.0", default-features = false, features = ["no-wgl"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem",
+  "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory",
+  "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading",
+  "Win32_System_Time", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+# Só para conferir e testar o código comum num Linux.
+[target.'cfg(not(windows))'.dependencies]
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
+
+# Quatro bibliotecas com mudanças pequenas para gastar menos memória; ../altera.sh as prepara a partir de ../alteracoes.
+[patch.crates-io]
+servo-fonts = { path = "alterado/servo-fonts" }
+servo-paint = { path = "alterado/servo-paint" }
+servo-pixels = { path = "alterado/servo-pixels" }
+servo-script = { path = "alterado/servo-script" }
+stylo = { path = "alterado/stylo" }
+
+[profile.release]
+opt-level = 2
+debug = false
+panic = "unwind" # o Servo conta com isso para isolar a queda de uma página
+strip = true
