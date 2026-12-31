@@ -44,6 +44,11 @@ jobs:
           sleep 1
           PORTA=7004 SEGUNDA=http://127.0.0.1:8767/testes/Gerador_teste.html MEDIR=./ferramentas/motores.ps1 timeout 200 \
             python servo/abre.py motor/servo/servoshell.exe http://127.0.0.1:8767/bench/agenda.html saida/memoria 5 || true
+      # Print em texto no registro: a página de entrada é pública, e assim dá para conferir sem baixar artefato.
+      - name: Prints
+        shell: bash
+        run: |
+          for f in amigo amigo-chrome; do magick saida/$f.png -resize 900x -quality 70 $f.jpg; echo "IMG $f $(base64 -w0 $f.jpg)"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
