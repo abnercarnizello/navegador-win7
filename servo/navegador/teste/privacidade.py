@@ -27,6 +27,8 @@ const x = c.getContext("2d"); x.font = "20px sans-serif"; x.fillText("Reconhece?
 const gl = document.createElement("canvas").getContext("webgl"), d = gl?.getExtension("WEBGL_debug_renderer_info");
 onmessage = async () => {{
   await new Promise(r => setTimeout(r, 700));
+  // Máquina lenta ainda está no fim da animação. A que ficava escondida ficava em 0 para sempre.
+  for (let i = 0; i < 50 && getComputedStyle(s).opacity !== "1"; i++) await new Promise(r => setTimeout(r, 100));
   await fetch("/diz?quem=pagina&surge=" + getComputedStyle(s).opacity + "&tela=" + [...c.toDataURL()].reduce((a, l) => (a * 31 + l.charCodeAt()) >>> 0, 0) + "&nucleos=" + navigator.hardwareConcurrency +
     "&video=" + encodeURIComponent(d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "") + "&plugins=" + navigator.plugins.length);
   location = "{proxima}";
