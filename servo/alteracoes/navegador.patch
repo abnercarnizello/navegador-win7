@@ -50,7 +50,7 @@ index b2367d9..3e76701 100644
              // For another app. A search would send what is in it to the search engine.
              "mailto" => url.path().contains('@'),
 diff --git a/src/browser.rs b/src/browser.rs
-index 45d8292..897a039 100644
+index 45d8292..65a9e3b 100644
 --- a/src/browser.rs
 +++ b/src/browser.rs
 @@ -94,6 +94,7 @@ use crate::bookmarks::{Bookmarks, Place};
@@ -159,7 +159,7 @@ index 45d8292..897a039 100644
  
      let content = Rc::new(UserContentManager::new(&servo));
      extensions.install(&content)?;
-+    content.add_script(Rc::new(servo::UserScript::new(include_str!("campos.js").to_owned(), None)));
++    content.add_script(Rc::new(servo::UserScript::new(concat!(include_str!("campos.js"), include_str!("caches.js")).to_owned(), None)));
 +    if settings.protect_requests.unwrap_or(true) {
 +        let says_no = "Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get(){return true},enumerable:true,configurable:true})";
 +        content.add_script(Rc::new(servo::UserScript::new(says_no.to_owned(), None)));

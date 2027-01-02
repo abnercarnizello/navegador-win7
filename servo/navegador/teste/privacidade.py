@@ -11,7 +11,9 @@ const antes = (() => { try { const a = localStorage.id ?? ""; localStorage.id = 
   const banco = await new Promise(r => { try { let novo = "ja"; const p = indexedDB.open("x"); p.onupgradeneeded = () => novo = "novo"; p.onsuccess = () => r(novo); p.onerror = () => r("negado") } catch (e) { r("negado") } });
   const w = new Worker(URL.createObjectURL(new Blob([`let novo = "ja"; try { const p = indexedDB.open("w"); p.onupgradeneeded = () => novo = "novo"; p.onsuccess = () => postMessage(novo); p.onerror = () => postMessage("negado") } catch (e) { postMessage("negado") }`])));
   const operario = await new Promise(r => { w.onmessage = e => r(e.data); w.onerror = () => r("erro") });
-  await fetch("/diz?quem=quadro&guardado=" + antes + "&banco=" + banco + "&operario=" + operario + "&js=" + encodeURIComponent(document.cookie));
+  const tinha = await caches.has("c"), cofre = await caches.open("c"); await cofre.put("/g?1", new Response("oi"));
+  const cache = (tinha ? "ja" : "novo") + await (await caches.match("/g", { ignoreSearch: true })).text();
+  await fetch("/diz?quem=quadro&cache=" + cache + "&guardado=" + antes + "&banco=" + banco + "&operario=" + operario + "&js=" + encodeURIComponent(document.cookie));
   const f = document.createElement("iframe"); f.sandbox = "allow-scripts";
   f.srcdoc = `<script>fetch("flash:/ruffle.js").then(r => r.text()).then(() => parent.postMessage("flash", "*"), () => parent.postMessage("nada", "*"))<\\/script>`;
   const flash = new Promise(r => onmessage = e => r(e.data)); document.body.append(f);
@@ -19,11 +21,13 @@ const antes = (() => { try { const a = localStorage.id ?? ""; localStorage.id = 
   parent.postMessage("pronto", "*");
 })()</script>"""
 def pagina(proxima):
-    return f"""<title>teste</title><iframe src="http://b.localhost:{PORTA}/quadro"></iframe><canvas id=c width=200 height=40></canvas><script>
+    return f"""<title>teste</title><iframe src="http://b.localhost:{PORTA}/quadro"></iframe><canvas id=c width=200 height=40></canvas><style>@keyframes some {{ 0% {{ opacity: 0 }} }} #s {{ animation: some .2s .2s both }} #s.b {{ animation-delay: .19s }}</style><p id=s>surge</p><script>
+setTimeout(() => s.className = "b", 100);
 const x = c.getContext("2d"); x.font = "20px sans-serif"; x.fillText("Reconhece? ção", 5, 25); x.arc(150, 20, 15, 0, 5); x.stroke();
 const gl = document.createElement("canvas").getContext("webgl"), d = gl?.getExtension("WEBGL_debug_renderer_info");
 onmessage = async () => {{
-  await fetch("/diz?quem=pagina&tela=" + [...c.toDataURL()].reduce((a, l) => (a * 31 + l.charCodeAt()) >>> 0, 0) + "&nucleos=" + navigator.hardwareConcurrency +
+  await new Promise(r => setTimeout(r, 700));
+  await fetch("/diz?quem=pagina&surge=" + getComputedStyle(s).opacity + "&tela=" + [...c.toDataURL()].reduce((a, l) => (a * 31 + l.charCodeAt()) >>> 0, 0) + "&nucleos=" + navigator.hardwareConcurrency +
     "&video=" + encodeURIComponent(d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "") + "&plugins=" + navigator.plugins.length);
   location = "{proxima}";
 }}</script>"""
@@ -61,7 +65,8 @@ for volta in (1, 2):
 quadros = [v["cookie"] for v in vistos if v["pedido"] == "/quadro"]
 confere("o site de dentro não reconhece quem vem de outro site", quadros[:2] == ["", ""], quadros)
 confere("no mesmo site, o de dentro continua funcionando", quadros[2:] == ["id=B"], quadros)
-confere("o que ele guarda não passa de um site para outro, nem por worker", [(q["guardado"], q["banco"], q["operario"]) for q in diz("quadro")] == [("", "novo", "novo")] * 2 + [("L", "ja", "ja")], diz("quadro"))
+confere("o que ele guarda não passa de um site para outro, nem por worker", [(q["guardado"], q["banco"], q["operario"], q["cache"]) for q in diz("quadro")] == [("", "novo", "novo", "novooi")] * 2 + [("L", "ja", "ja", "jaoi")], diz("quadro"))
+confere("o que surge com animação fica à vista, mesmo se ela muda no meio", [q["surge"] for q in diz("pagina")] == ["1"] * 3, diz("pagina"))
 confere("o cookie da própria página continua", [v["cookie"] for v in vistos if v["pedido"].startswith("/tres")] == ["casa=A"])
 confere("os códigos de rastreio saem do endereço", any(v["pedido"] == "/dois?x=2" for v in vistos), [v["pedido"] for v in vistos])
 confere("outro site só sabe de que site se veio", all(v["de"] in ("", f"http://c.localhost:{PORTA}/") for v in vistos if v["pedido"].startswith("/tres")), [v["de"] for v in vistos])

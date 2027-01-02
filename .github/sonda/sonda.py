@@ -2,7 +2,7 @@
 import json, os, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlsplit
 args = sys.argv[1:]; extra = args[args.index("--") + 1:] if "--" in args else []; args = args[:args.index("--")] if "--" in args else args
-aqui = os.path.dirname(os.path.abspath(__file__)); dados = tempfile.mkdtemp(); olha = ''.join(open(os.path.join(aqui, x), encoding='utf-8').read() + '\n' for x in ['caches.js', 'olha.js'])
+aqui = os.path.dirname(os.path.abspath(__file__)); dados = tempfile.mkdtemp(); olha = ''.join(open(os.path.join(aqui, x), encoding='utf-8').read() + '\n' for x in ['../../servo/motor/src/caches.js', 'olha.js'])
 log = open(os.path.join(dados, "log"), "w+", encoding="utf-8", errors="replace")
 p = subprocess.Popen([os.path.abspath(args[0]), "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8", env={**os.environ, "RUST_LOG": "warn", "XDG_DATA_HOME": dados, "LOCALAPPDATA": dados})
 t = threading.Timer(600, p.kill); t.daemon = True; t.start(); n = 0

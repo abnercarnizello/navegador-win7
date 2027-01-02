@@ -1,9 +1,9 @@
 #Requires -Version 7
 <#
 Abre sites comuns, um por aba, e diz quanta RAM o navegador usa. Deixa um print de cada um.
-Uso: sites.ps1 <programa> <nome> [-Args ...] [-Espera s] [-SemPrint] [-So nome, ...] [-Console]
+Uso: sites.ps1 <programa> <nome> [-Args ...] [-Espera s] [-SemPrint] [-So nome, ...]
 #>
-param([Parameter(Mandatory)][string]$Programa, [Parameter(Mandatory)][string]$Nome, [string[]]$Com = @(), [int]$Espera = 20, [switch]$SemPrint, [string[]]$So = @(), [switch]$Console)
+param([Parameter(Mandatory)][string]$Programa, [Parameter(Mandatory)][string]$Nome, [string[]]$Com = @(), [int]$Espera = 20, [switch]$SemPrint, [string[]]$So = @())
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $sites = [ordered]@{
@@ -24,7 +24,6 @@ foreach ($s in $sites.Keys) {
   if ($So -and $s -notin $So) { continue }
   Start-Process $exe -ArgumentList ($Com + $sites[$s])
   Start-Sleep $Espera; $n++
-  if ($Console) { foreach ($t in '{F12}', '{F5}') { [Windows.Forms.SendKeys]::SendWait($t); Start-Sleep 3 }; Start-Sleep $Espera }
   "SITES $Nome $n abas, $s aberto: $(Ram)"
   if (-not $SemPrint) {
     $b = [Drawing.Bitmap]::new($tela.Width, $tela.Height); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD/$Nome-$s.png"); $g.Dispose(); $b.Dispose()

@@ -445,6 +445,26 @@ index ed444d0..a1d54bd 100644
 +    map.values_mut().for_each(V::shrink_if_needed);
 +    map.shrink_if_needed();
 +}
+diff --git a/engine/stylo/matching.rs b/engine/stylo/matching.rs
+index 1a82a4c..c2eec9e 100644
+--- a/engine/stylo/matching.rs
++++ b/engine/stylo/matching.rs
+@@ -758,10 +758,14 @@ trait PrivateMatchMethods: TElement {
+                 PseudoElementResolution::IfApplicable,
+             );
+ 
++            let base = match key.pseudo_element {
++                None => resolver.style_without_animations(new_values),
++                Some(_) => new_values.clone(),
++            };
+             animation_set.update_animations_for_new_style::<Self>(
+                 *self,
+                 &shared_context,
+-                &new_values,
++                &base,
+                 &mut resolver,
+             );
+         }
 diff --git a/engine/stylo/media_queries/media_list.rs b/engine/stylo/media_queries/media_list.rs
 index 03dba14..18d2037 100644
 --- a/engine/stylo/media_queries/media_list.rs
@@ -761,7 +781,7 @@ index 9ca8075..61818eb 100644
      /// it's actually inserted.
      pub fn try_get_or_insert_with(
 diff --git a/engine/stylo/servo/animation.rs b/engine/stylo/servo/animation.rs
-index 76870da..8eafa44 100644
+index 76870da..03d7538 100644
 --- a/engine/stylo/servo/animation.rs
 +++ b/engine/stylo/servo/animation.rs
 @@ -452,7 +452,7 @@ impl ComputedKeyframe {
@@ -773,6 +793,24 @@ index 76870da..8eafa44 100644
              let timing_function = step
                  .timing_function
                  .clone()
+@@ -1850,7 +1850,7 @@ pub fn maybe_start_animations<E>(
+     E: TElement,
+ {
+     let style = new_style.get_ui();
+-    for (i, name) in style.animation_name_iter().enumerate() {
++    'names: for (i, name) in style.animation_name_iter().enumerate() {
+         let name = match name.as_atom() {
+             Some(atom) => atom,
+             None => continue,
+@@ -1955,7 +1955,7 @@ pub fn maybe_start_animations<E>(
+             if new_animation.name == existing_animation.name {
+                 existing_animation
+                     .update_from_other(&new_animation, context.current_time_for_animations);
+-                return;
++                continue 'names;
+             }
+         }
+ 
 diff --git a/engine/stylo/servo/selector_parser.rs b/engine/stylo/servo/selector_parser.rs
 index de735d3..6cf85cd 100644
 --- a/engine/stylo/servo/selector_parser.rs
@@ -786,6 +824,31 @@ index de735d3..6cf85cd 100644
  
  /// The type used to store the state argument to the `:state` pseudo-class.
  #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq, ToCss, ToShmem)]
+diff --git a/engine/stylo/style_resolver.rs b/engine/stylo/style_resolver.rs
+index b370bd2..efbbe1d 100644
+--- a/engine/stylo/style_resolver.rs
++++ b/engine/stylo/style_resolver.rs
+@@ -664,4 +664,20 @@ where
+         let style = self.cascade_style_and_visited_with_default_parents(inputs);
+         Some(style.0)
+     }
++
++    /// navegador-win7: the style without what animations do to it. Keyframes that leave out their start or end go from or to it.
++    #[cfg(feature = "servo")]
++    pub fn style_without_animations(&mut self, style: &Arc<ComputedValues>) -> Arc<ComputedValues> {
++        let rules = self.context.shared.stylist.rule_tree().remove_animation_rules(style.rules());
++        if rules == *style.rules() {
++            return style.clone();
++        }
++        let inputs = CascadeInputs {
++            rules: Some(rules),
++            visited_rules: style.visited_rules().cloned(),
++            flags: style.flags.for_cascade_inputs(),
++            included_cascade_flags: RuleCascadeFlags::empty(),
++        };
++        self.cascade_style_and_visited_with_default_parents(inputs).0
++    }
+ }
 diff --git a/engine/stylo/stylesheets/rule_list.rs b/engine/stylo/stylesheets/rule_list.rs
 index acf4905..72a7068 100644
 --- a/engine/stylo/stylesheets/rule_list.rs

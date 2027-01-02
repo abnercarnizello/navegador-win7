@@ -3,7 +3,7 @@ name: navegador
 on:
   push:
     branches: [rust-puro]
-    paths: ['servo/navegador/**', 'servo/altera.sh', 'servo/alteracoes/*', 'servo/motor/src/flash.*', 'servo/motor/src/campos.js', '.github/workflows/navegador.yml']
+    paths: ['servo/navegador/**', 'servo/altera.sh', 'servo/alteracoes/*', 'servo/motor/src/flash.*', 'servo/motor/src/ca*.js', '.github/workflows/navegador.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -125,13 +125,10 @@ jobs:
           ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust
           Get-ChildItem navegador/dados | ForEach-Object { "DADOS $($_.Name)" }
           Remove-Item navegador/dados/* -Recurse -Force
-          ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust-console -Espera 40 -So outlook, whatsapp -Console
+          ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust-45s -Espera 45 -So outlook, whatsapp, mercado
           Remove-Item navegador/dados/* -Recurse -Force
           '{"ad_blocking": false}' | Set-Content navegador/dados/settings.json
           ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust-sem-bloqueio -Espera 15 -SemPrint
-          # Os que falharam com o bloqueio ligado: a culpa é dele, do motor ou do endereço do GitHub?
-          ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust-sem-bloqueio-45s -Espera 45 -So outlook, whatsapp, mercado, youtube
-          ./servo/navegador/teste/sites.ps1 'C:\Program Files\Google\Chrome\Application\chrome.exe' chrome-45s -Espera 45 -So outlook, whatsapp, mercado, youtube -Com "--user-data-dir=$env:RUNNER_TEMP\c2", '--no-first-run', '--no-default-browser-check'
           ./servo/navegador/teste/sites.ps1 'C:\Program Files\Google\Chrome\Application\chrome.exe' chrome -Espera 15 -SemPrint -Com "--user-data-dir=$env:RUNNER_TEMP\c", '--no-first-run', '--no-default-browser-check'
       # Só páginas públicas, sem entrar em nenhuma.
       - name: Prints
