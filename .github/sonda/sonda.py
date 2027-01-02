@@ -12,7 +12,7 @@ def pede(metodo, params):
         r = json.loads(linha)
         if r.get("id") == n: return r
 def usa(nome, **a): 
-    r = pede("tools/call", {"name": nome, "arguments": a}); return "\n".join(c.get("text", "")[:14000] for c in r.get("result", {}).get("content", [])) or str(r)[:500]
+    r = pede("tools/call", {"name": nome, "arguments": a}); return "\n".join(c.get("text", "")[:40000] for c in r.get("result", {}).get("content", [])) or str(r)[:500]
 pede("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "sonda", "version": "1"}})
 for e in args[2:]:
     # Abre um arquivo qualquer do mesmo site e escreve a página por cima, já com o que guarda os erros.

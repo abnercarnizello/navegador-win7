@@ -27,4 +27,4 @@ jobs:
       - if: ${{ !cancelled() }}
         shell: bash
         run: |
-          python -u .github/sonda/sonda.py navegador/navegador.exe 40 https://web.whatsapp.com/ -- 'indexedDB.databases().then((d) => window.__d = d, (e) => window.__d = String(e)); 1' 'JSON.stringify(window.__d)' 2>&1 | cut -c1-20000 | sed 's/^/SONDA /'
+          python -u .github/sonda/sonda.py navegador/navegador.exe 40 https://web.whatsapp.com/ -- 'indexedDB.databases().then((d) => window.__d = d, (e) => window.__d = String(e)); 1' 'JSON.stringify(window.__d)' 2>&1 | cut -c1-60000 | sed 's/^/SONDA /'
