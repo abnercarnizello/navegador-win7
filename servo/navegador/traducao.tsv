@@ -727,7 +727,7 @@ settings_page/page.js	"1 minute"	"1 minuto"
 settings_page/page.js	`${Math.round(count * 10) / 10} minutes`	`${Math.round(count * 10) / 10} minutos`
 settings_page/page.js	"Never"	"Nunca"
 settings_page/page.js	"Put unused tabs to sleep after"	"Suspender abas sem uso após"
-settings_page/page.js	"Gives their memory back. They load again when you return."	"Libera a memória delas. Elas recarregam quando você volta."
+settings_page/page.js	"Gives their memory back. They load again when you return."	"Libera a memória. Com mais de 4 abas, as mais antigas são suspensas em 30 segundos. Recarregam quando você volta."
 settings_page/page.js	"3D graphics (WebGL)"	"Gráficos 3D (WebGL)"
 settings_page/page.js	`Sanderling ${state.version}`	`Versão ${state.version}`
 settings_page/page.js	"This copy does not update itself."	"Esta cópia não se atualiza sozinha."

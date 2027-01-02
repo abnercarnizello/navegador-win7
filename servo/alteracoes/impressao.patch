@@ -33,7 +33,7 @@ index 07a41ff..3227c5b 100644
                  picture.put_pixel(x, row, Rgba([255; 4]));
              }
 diff --git a/src/printing/sheets.js b/src/printing/sheets.js
-index 7cfcc40..df46099 100644
+index 7cfcc40..4074b72 100644
 --- a/src/printing/sheets.js
 +++ b/src/printing/sheets.js
 @@ -27,8 +27,23 @@
@@ -61,25 +61,202 @@ index 7cfcc40..df46099 100644
      if (position === "fixed") element.style.setProperty("position", "absolute", "important");
      if (position === "sticky") element.style.setProperty("position", "relative", "important");
    }
-@@ -85,7 +100,7 @@
-     const isHeading = /^h[1-6]$/.test(element.localName) || isAvoided(style.breakAfter);
-     const isSolid = SOLID.test(element.localName) || isAvoided(style.breakInside);
-     const before = isForced(style.breakBefore), after = isForced(style.breakAfter);
+@@ -70,85 +85,123 @@
+   }
+ 
+   scrollTo(0, 0);
+-  const whole = Math.max(root.scrollHeight, body.scrollHeight);
+-  // What must not be cut, as [top, bottom], and where a new sheet has to start.
+-  const parts = [], starts = [];
+-  const keep = (rect, extra = 0) => {
+-    if (rect.height > 0 && rect.width > 0 && rect.height < height) parts.push([rect.top, rect.bottom + extra]);
+-  };
+-  const isAvoided = (value) => value === "avoid" || value === "avoid-page";
+-  const isForced = (value) => /^(always|page|left|right)$/.test(value);
+-  const SOLID = /^(img|svg|canvas|video|input|button|select|textarea|iframe|object|tr)$/;
+-  for (const element of elements) {
+-    const style = getComputedStyle(element);
+-    if (style.display === "none" || style.display === "contents") continue;
+-    const isHeading = /^h[1-6]$/.test(element.localName) || isAvoided(style.breakAfter);
+-    const isSolid = SOLID.test(element.localName) || isAvoided(style.breakInside);
+-    const before = isForced(style.breakBefore), after = isForced(style.breakAfter);
 -    if (!(isHeading || isSolid || before || after)) continue;
-+    if (!(isHeading || isSolid || before || after) || footers.some((footer) => footer.contains(element))) continue;
-     const rect = element.getBoundingClientRect();
-     // Headings stay with the first lines of what they are for.
-     if (isHeading) keep(rect, 48);
-@@ -109,7 +124,7 @@
-           range.setStart(node, index);
-           range.setEnd(node, index + word.length);
-           const rects = range.getClientRects();
+-    const rect = element.getBoundingClientRect();
+-    // Headings stay with the first lines of what they are for.
+-    if (isHeading) keep(rect, 48);
+-    else if (isSolid) keep(rect);
+-    if (before) starts.push(rect.top);
+-    if (after) starts.push(rect.bottom);
+-  }
+-  const words = [];
+-  const range = document.createRange();
+-  const read = (parent) => {
+-    for (let node = parent.firstChild; node; node = node.nextSibling) {
+-      if (node.nodeType === Node.ELEMENT_NODE) {
+-        if (/^(script|style|noscript|template|textarea|select|head)$/.test(node.localName)) continue;
+-        const style = getComputedStyle(node);
+-        if (style.display === "none") continue;
+-        if (node.shadowRoot) read(node.shadowRoot);
+-        read(node);
+-      } else if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
+-        if (getComputedStyle(node.parentElement ?? body).visibility !== "visible") continue;
+-        for (const { index, 0: word } of node.data.matchAll(/\S+/g)) {
+-          range.setStart(node, index);
+-          range.setEnd(node, index + word.length);
+-          const rects = range.getClientRects();
 -          for (const rect of rects) keep(rect);
-+          if (!footers.some((footer) => footer.contains(node))) for (const rect of rects) keep(rect);
-           // A word over two lines is found on the first.
-           if (rects[0]?.width > 0) words.push([rects[0], word]);
+-          // A word over two lines is found on the first.
+-          if (rects[0]?.width > 0) words.push([rects[0], word]);
++  let whole, parts, words, sheets;
++  const split = () => {
++    whole = Math.max(root.scrollHeight, body.scrollHeight);
++    // What must not be cut, as [top, bottom], and where a new sheet has to start.
++    parts = [];
++    const starts = [];
++    const keep = (rect, extra = 0) => {
++      if (rect.height > 0 && rect.width > 0 && rect.height < height) parts.push([rect.top, rect.bottom + extra]);
++    };
++    const isAvoided = (value) => value === "avoid" || value === "avoid-page";
++    const isForced = (value) => /^(always|page|left|right)$/.test(value);
++    const SOLID = /^(img|svg|canvas|video|input|button|select|textarea|iframe|object|tr)$/;
++    for (const element of elements) {
++      const style = getComputedStyle(element);
++      if (style.display === "none" || style.display === "contents") continue;
++      const isHeading = /^h[1-6]$/.test(element.localName) || isAvoided(style.breakAfter);
++      const isSolid = SOLID.test(element.localName) || isAvoided(style.breakInside);
++      const before = isForced(style.breakBefore), after = isForced(style.breakAfter);
++      if (!(isHeading || isSolid || before || after) || footers.some((footer) => footer.contains(element))) continue;
++      const rect = element.getBoundingClientRect();
++      // Headings stay with the first lines of what they are for.
++      if (isHeading) keep(rect, 48);
++      else if (isSolid) keep(rect);
++      if (before) starts.push(rect.top);
++      if (after) starts.push(rect.bottom);
++    }
++    words = [];
++    const range = document.createRange();
++    const read = (parent) => {
++      for (let node = parent.firstChild; node; node = node.nextSibling) {
++        if (node.nodeType === Node.ELEMENT_NODE) {
++          if (/^(script|style|noscript|template|textarea|select|head)$/.test(node.localName)) continue;
++          const style = getComputedStyle(node);
++          if (style.display === "none") continue;
++          if (node.shadowRoot) read(node.shadowRoot);
++          read(node);
++        } else if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
++          if (getComputedStyle(node.parentElement ?? body).visibility !== "visible") continue;
++          for (const { index, 0: word } of node.data.matchAll(/\S+/g)) {
++            range.setStart(node, index);
++            range.setEnd(node, index + word.length);
++            const rects = range.getClientRects();
++            if (!footers.some((footer) => footer.contains(node))) for (const rect of rects) keep(rect);
++            // A word over two lines is found on the first.
++            if (rects[0]?.width > 0) words.push([rects[0], word]);
++          }
          }
-@@ -173,9 +188,9 @@
+       }
++    };
++    read(root);
++    parts.sort((one, other) => one[0] - other[0]);
++    starts.sort((one, other) => one - other);
++
++    const MOST = 2000;
++    sheets = [];
++    let first = 0;
++    for (let top = 0; top < whole - 1 && sheets.length < MOST; ) {
++      let bottom = Math.min(top + height, whole);
++      const forced = starts.find((start) => start > top + 1);
++      if (forced < bottom) {
++        bottom = forced;
++      } else if (bottom < whole) {
++        while (first < parts.length && parts[first][0] < top - height) first++;
++        // The end moves up until it cuts nothing. If that leaves too little, it has to cut.
++        let end = bottom;
++        for (let isMoving = true; isMoving; ) {
++          isMoving = false;
++          for (let index = first; index < parts.length && parts[index][0] < end; index++) {
++            if (parts[index][1] > end + 0.5 && parts[index][0] > top + 1) {
++              end = parts[index][0];
++              isMoving = true;
++            }
++          }
++        }
++        if (end > top + height * 0.2) bottom = end;
++      }
++      // In whole pixels, so that nothing shows twice.
++      bottom = Math.max(Math.floor(bottom), Math.floor(top) + 1);
++      sheets.push([top, bottom]);
++      top = bottom;
+     }
++    if (!sheets.length) sheets.push([0, height]);
+   };
+-  read(root);
+-  parts.sort((one, other) => one[0] - other[0]);
+-  starts.sort((one, other) => one - other);
++  split();
+ 
+-  const MOST = 2000;
+-  const sheets = [];
+-  let first = 0;
+-  for (let top = 0; top < whole - 1 && sheets.length < MOST; ) {
+-    let bottom = Math.min(top + height, whole);
+-    const forced = starts.find((start) => start > top + 1);
+-    if (forced < bottom) {
+-      bottom = forced;
+-    } else if (bottom < whole) {
+-      while (first < parts.length && parts[first][0] < top - height) first++;
+-      // The end moves up until it cuts nothing. If that leaves too little, it has to cut.
+-      let end = bottom;
+-      for (let isMoving = true; isMoving; ) {
+-        isMoving = false;
+-        for (let index = first; index < parts.length && parts[index][0] < end; index++) {
+-          if (parts[index][1] > end + 0.5 && parts[index][0] > top + 1) {
+-            end = parts[index][0];
+-            isMoving = true;
+-          }
++  // navegador-win7: o cabeçalho de uma tabela sai de novo em cada folha por onde ela continua, como nos outros navegadores.
++  const LOOKS = ["background-color", "color", "font", "text-align", "vertical-align", "padding", "border-top", "border-bottom", "border-left", "border-right", "white-space", "text-transform"];
++  const tables = [...document.querySelectorAll("table")].filter((table) => {
++    const head = table.tHead?.getBoundingClientRect();
++    return head?.height > 0 && head.height < height / 3 && ![...table.rows].some((row) => [...row.cells].some((cell) => cell.rowSpan > 1));
++  });
++  const repeatOne = () => {
++    for (const table of tables) {
++      const { top: head } = table.tHead.getBoundingClientRect(), { bottom } = table.getBoundingClientRect();
++      for (const [top] of sheets) {
++        if (top <= head + 1 || top >= bottom - 1) continue;
++        const row = [...table.rows].find((row) => row.parentElement.localName !== "thead" && row.getBoundingClientRect().top >= top - 1);
++        if (!row || row.parentElement === table.tFoot || row.hasAttribute("data-sanderling-again")) continue;
++        for (const old of table.tHead.rows) {
++          const again = old.cloneNode(true);
++          again.setAttribute("data-sanderling-again", "");
++          // A folha começa nele, mesmo que ele coubesse no fim da anterior.
++          if (old === table.tHead.rows[0]) again.style.setProperty("break-before", "page", "important");
++          [...old.cells].forEach((cell, index) => {
++            const style = getComputedStyle(cell);
++            for (const look of LOOKS) again.cells[index].style.setProperty(look, style.getPropertyValue(look), "important");
++          });
++          row.before(again);
++          elements.push(again);
+         }
++        return true;
+       }
+-      if (end > top + height * 0.2) bottom = end;
+     }
+-    // In whole pixels, so that nothing shows twice.
+-    bottom = Math.max(Math.floor(bottom), Math.floor(top) + 1);
+-    sheets.push([top, bottom]);
+-    top = bottom;
+-  }
+-  if (!sheets.length) sheets.push([0, height]);
++    return false;
++  };
++  for (let times = 0; times < 80 && repeatOne(); times++) split();
++
+   // The last ones often have nothing but a margin on them.
+   const used = parts.reduce((lowest, [, bottom]) => Math.max(lowest, bottom), 0);
+   while (sheets.length > 1 && sheets.at(-1)[0] >= used && !hasBackgrounds) sheets.pop();
+@@ -173,9 +226,9 @@
  
    // Room to scroll the last sheet to the top.
    const room = document.createElement("div");

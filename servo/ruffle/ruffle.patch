@@ -698,3 +698,89 @@ index 33f83704..cccc6819 100644
      // Create live collections to track embed tags.
      iframes = iframes ?? document.getElementsByTagName("iframe");
      frames = frames ?? document.getElementsByTagName("frame");
+diff --git a/core/src/avm2/globals/flash/text/engine/TextBlock.as b/core/src/avm2/globals/flash/text/engine/TextBlock.as
+index 8a2bd333..d9929d52 100644
+--- a/core/src/avm2/globals/flash/text/engine/TextBlock.as
++++ b/core/src/avm2/globals/flash/text/engine/TextBlock.as
+@@ -142,5 +142,61 @@ package flash.text.engine {
+         public native function get lastLine():TextLine;
+ 
+         public native function releaseLines(start:TextLine, end:TextLine):void;
++
++        public function getTextLineAtCharIndex(charIndex:int):TextLine {
++            for (var line:TextLine = this.firstLine; line != null; line = line.nextLine) {
++                if (charIndex >= line.textBlockBeginIndex && charIndex < line.textBlockBeginIndex + line.rawTextLength) {
++                    return line;
++                }
++            }
++            return null;
++        }
++
++        // Whether nothing may come between this character and the one before: the second half of a
++        // surrogate pair, or a combining mark.
++        private function isInsideAtom(text:String, index:int):Boolean {
++            var code:Number = text.charCodeAt(index);
++            return (code >= 0xDC00 && code <= 0xDFFF) || (code >= 0x0300 && code <= 0x036F);
++        }
++
++        public function findNextAtomBoundary(afterCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = afterCharIndex + 1;
++            while (index < text.length && isInsideAtom(text, index)) {
++                index++;
++            }
++            return Math.min(index, text.length);
++        }
++
++        public function findPreviousAtomBoundary(beforeCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = beforeCharIndex - 1;
++            while (index > 0 && isInsideAtom(text, index)) {
++                index--;
++            }
++            return Math.max(index, 0);
++        }
++
++        private function isSpace(text:String, index:int):Boolean {
++            return text.charCodeAt(index) <= 0x20 || text.charCodeAt(index) == 0xA0;
++        }
++
++        public function findNextWordBoundary(afterCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = afterCharIndex + 1;
++            while (index < text.length && isSpace(text, index) == isSpace(text, index - 1)) {
++                index++;
++            }
++            return Math.min(index, text.length);
++        }
++
++        public function findPreviousWordBoundary(beforeCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = beforeCharIndex - 1;
++            while (index > 0 && isSpace(text, index) == isSpace(text, index - 1)) {
++                index--;
++            }
++            return Math.max(index, 0);
++        }
+     }
+ }
+diff --git a/core/src/avm2/globals/flash/text/engine/TextLine.as b/core/src/avm2/globals/flash/text/engine/TextLine.as
+index 32e0c605..91c18c5a 100644
+--- a/core/src/avm2/globals/flash/text/engine/TextLine.as
++++ b/core/src/avm2/globals/flash/text/engine/TextLine.as
+@@ -110,13 +110,11 @@ package flash.text.engine {
+         }
+ 
+         public function getAtomTextBlockBeginIndex(index:int):int {
+-            stub_method("flash.text.engine.TextLine", "getAtomTextBlockBeginIndex");
+-            return 0;
++            return this.textBlockBeginIndex + index;
+         }
+ 
+         public function getAtomTextBlockEndIndex(index:int):int {
+-            stub_method("flash.text.engine.TextLine", "getAtomTextBlockEndIndex");
+-            return 0;
++            return this.textBlockBeginIndex + index + 1;
+         }
+ 
+         public function getAtomTextRotation(index:int):String {

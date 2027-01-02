@@ -135,6 +135,103 @@ index b6f87ae..7bc6eb3 100644
              CacheStorageThreadMessage::Forget(..) | CacheStorageThreadMessage::Exit(_) => false,
          }
      }
+diff --git a/engine/servo-layout/display_list/stacking_context.rs b/engine/servo-layout/display_list/stacking_context.rs
+index 33dd1b9..687baf7 100644
+--- a/engine/servo-layout/display_list/stacking_context.rs
++++ b/engine/servo-layout/display_list/stacking_context.rs
+@@ -28,6 +28,7 @@ use style::dom::OpaqueNode;
+ use style::properties::ComputedValues;
+ use style::selector_parser::PseudoElement;
+ use style::values::computed::angle::Angle;
++use style::values::specified::box_::DisplayInside;
+ use style::values::computed::{ClipRectOrAuto, Length, TextDecorationLine};
+ use style::values::generics::box_::{OverflowClipMarginBox, Perspective};
+ use style::values::generics::transform::{
+@@ -82,6 +83,10 @@ pub(crate) struct ContainingBlock {
+ 
+     /// Whether current containing block established a scroll frame.
+     established_scroll_frame: bool,
++
++    /// navegador-win7: dentro de uma linha ou grupo de linhas, onde fica a tabela. É nela que um cabeçalho `sticky` pode andar; preso à
++    /// própria linha, nunca saía do lugar.
++    table_rect: Option<PhysicalRect<Au>>,
+ }
+ 
+ impl ContainingBlock {
+@@ -100,6 +105,7 @@ impl ContainingBlock {
+             rect,
+             accumulated_reference_frame_offset,
+             established_scroll_frame,
++            table_rect: None,
+         }
+     }
+ 
+@@ -879,6 +885,7 @@ impl BoxFragment {
+             stacking_context_tree,
+             containing_block.scroll_node_id,
+             &containing_block.rect,
++            &containing_block.table_rect,
+             &new_scroll_frame_size,
+             containing_block.established_scroll_frame,
+         );
+@@ -1021,7 +1028,7 @@ impl BoxFragmentWithStyle<'_> {
+         let content_rect = self
+             .content_rect()
+             .translate(containing_block.rect.origin.to_vector());
+-        let containing_block_for_descendants = ContainingBlock::new(
++        let mut containing_block_for_descendants = ContainingBlock::new(
+             content_rect,
+             new_scroll_node_id,
+             new_scroll_frame_size,
+@@ -1029,6 +1036,15 @@ impl BoxFragmentWithStyle<'_> {
+             containing_block.accumulated_reference_frame_offset,
+             established_scroll_frame,
+         );
++        if matches!(
++            style.get_box().display.inside(),
++            DisplayInside::TableRow |
++                DisplayInside::TableRowGroup |
++                DisplayInside::TableHeaderGroup |
++                DisplayInside::TableFooterGroup
++        ) {
++            containing_block_for_descendants.table_rect = containing_block.table_rect.or(Some(containing_block.rect));
++        }
+ 
+         // Create a new `ContainingBlockInfo` for descendants depending on
+         // whether or not this fragment establishes a containing block for
+@@ -1280,6 +1296,7 @@ impl BoxFragment {
+         stacking_context_tree: &mut StackingContextTree,
+         parent_scroll_node_id: ScrollTreeNodeId,
+         containing_block_rect: &PhysicalRect<Au>,
++        table_rect: &Option<PhysicalRect<Au>>,
+         scroll_frame_size: &Option<LayoutSize>,
+         established_scroll_frame: bool,
+     ) -> Option<ScrollTreeNodeId> {
+@@ -1349,7 +1366,9 @@ impl BoxFragment {
+             .paint_info
+             .scroll_tree
+             .get_node(parent_scroll_node_id);
++        let inside_table = table_rect.map(|table| containing_block_rect.origin - table.origin).unwrap_or_default();
+         let sticky_offset_boundary = match parent_scroll_node.info {
++            _ if let Some(table_rect) = table_rect => table_rect,
+             SpatialTreeNodeInfo::Scroll(ref scrollable_node_info) if established_scroll_frame => {
+                 let content_rect = &scrollable_node_info.content_rect;
+                 &PhysicalRect::new(
+@@ -1369,10 +1388,10 @@ impl BoxFragment {
+         // containing block. Note that |border_rect| is already in the coordinate system of the
+         // containing block.
+         let distance_from_border_box_to_cb = PhysicalSides::new(
+-            border_rect.min_y(),
+-            sticky_offset_boundary.width() - border_rect.max_x(),
+-            sticky_offset_boundary.height() - border_rect.max_y(),
+-            border_rect.min_x(),
++            border_rect.min_y() + inside_table.y,
++            sticky_offset_boundary.width() - border_rect.max_x() - inside_table.x,
++            sticky_offset_boundary.height() - border_rect.max_y() - inside_table.y,
++            border_rect.min_x() + inside_table.x,
+         );
+         // Shrinks the signed distance by the margin, producing a limit on how much we can shift
+         // the sticky positioned box without forcing the margin to move outside of the containing
 diff --git a/engine/servo-script/dom/audio/audiocontext.rs b/engine/servo-script/dom/audio/audiocontext.rs
 index e9ce2ae..89aebdf 100644
 --- a/engine/servo-script/dom/audio/audiocontext.rs
@@ -259,6 +356,377 @@ index a70ccc6..4de8f51 100644
      }
  
      pub(crate) fn webview_id(&self) -> Option<WebViewId> {
+diff --git a/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs b/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs
+index f0bb2a1..09dd4ff 100644
+--- a/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs
++++ b/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs
+@@ -74,7 +74,7 @@ use crate::dom::window::Window;
+ use crate::dom::{RootedPromise, TracedPromise};
+ use crate::event_loop::document_loader::{LoadBlocker, LoadType};
+ use crate::event_loop::script_thread::ScriptThread;
+-use crate::fetch::fetch::{RequestWithGlobalScope, create_a_potential_cors_request};
++use crate::fetch::fetch::{RequestWithGlobalScope, create_a_potential_cors_request_with_claim};
+ use crate::fetch::network_listener::{
+     self, FetchResponseListener, ImageToLoad, ResourceTimingListener,
+ };
+@@ -373,9 +373,9 @@ impl HTMLImageElement {
+         // https://html.spec.whatwg.org/multipage/#update-the-image-data steps 17-20
+         // This function is also used to prefetch an image in `script::dom::servoparser::prefetch`.
+         let global = document.global();
+-        let mut request = create_a_potential_cors_request(
++        let mut request = create_a_potential_cors_request_with_claim(
+             Some(window.webview_id()),
+-            img_url.clone(),
++            crate::url::ensure_blob_referenced_by_url_is_kept_alive(&global, img_url.clone()),
+             Destination::Image,
+             cors_setting_for_element(self.upcast()),
+             None,
+diff --git a/engine/servo-script/dom/html/form_controls/htmlinputelement.rs b/engine/servo-script/dom/html/form_controls/htmlinputelement.rs
+index e07b7ba..90580c0 100644
+--- a/engine/servo-script/dom/html/form_controls/htmlinputelement.rs
++++ b/engine/servo-script/dom/html/form_controls/htmlinputelement.rs
+@@ -62,6 +62,7 @@ use crate::dom::eventtarget::EventTarget;
+ use crate::dom::filelist::FileList;
+ use crate::dom::filesystementry::FileSystemEntry;
+ use crate::dom::html::form_controls::input_type::radio_input_type::perform_radio_group_validation;
++use crate::dom::html::form_controls::input_type::date_input_type;
+ use crate::dom::html::form_controls::input_type::{
+     InputActivationType, InputType, ValueChangeEvents,
+ };
+@@ -1086,7 +1087,7 @@ impl HTMLInputElement {
+                     // unselecting any selected text and resetting the selection direction to "none".
+                     if old_value != value {
+                         let mut text_input = self.text_input.safe_borrow_mut(cx.no_gc());
+-                        text_input.set_content(value);
++                        text_input.set_content(self.text_to_show(value));
+                         text_input.clear_selection_to_end();
+                     }
+                 }
+@@ -1125,6 +1126,18 @@ impl HTMLInputElement {
+         self.value_changed(cx, changed_by_user);
+     }
+ 
++    fn is_date(&self) -> bool {
++        matches!(*self.input_type(), InputType::Date(_))
++    }
++
++    /// navegador-win7: o que o campo mostra para um valor. Só na data é outra coisa.
++    fn text_to_show(&self, value: DOMString) -> DOMString {
++        match self.is_date() {
++            true => date_input_type::shown(&value.str()).into(),
++            false => value,
++        }
++    }
++
+     pub(crate) fn set_internal_value(&self, value: DOMString) {
+         *self.internal_value.borrow_mut() = value.traced();
+     }
+@@ -1285,6 +1298,9 @@ impl TextControlElement for HTMLInputElement {
+     }
+ 
+     fn value_text(&self) -> DOMString {
++        if self.is_date() {
++            return self.text_input.borrow().get_content();
++        }
+         self.Value()
+     }
+ 
+@@ -1293,8 +1309,15 @@ impl TextControlElement for HTMLInputElement {
+     }
+ 
+     fn handle_text_content_changed(&self, cx: &mut JSContext) {
+-        *self.internal_value.safe_borrow_mut(cx.no_gc()) =
+-            self.text_input.borrow().get_content().traced();
++        let mut value = self.text_input.borrow().get_content();
++        if self.is_date() {
++            let tidied = date_input_type::tidied(&value.str());
++            if *value.str() != *tidied {
++                self.text_input.safe_borrow_mut(cx.no_gc()).tidy_content(&tidied);
++            }
++            value = date_input_type::value_of(&tidied).into();
++        }
++        *self.internal_value.safe_borrow_mut(cx.no_gc()) = value.traced();
+         self.update_placeholder_shown_state(cx.no_gc());
+         self.upcast::<Node>()
+             .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
+@@ -2232,7 +2255,7 @@ impl HTMLInputElement {
+         self.sanitize_value(&mut value);
+         self.text_input
+             .safe_borrow_mut(cx.no_gc())
+-            .set_content(value);
++            .set_content(self.text_to_show(value));
+ 
+         let input_type = &*self.input_type();
+         if matches!(input_type, InputType::Radio(_) | InputType::Checkbox(_)) {
+@@ -2671,6 +2694,7 @@ impl VirtualMethods for HTMLInputElement {
+ 
+                         let (old_value_mode, old_idl_value) = (self.value_mode(), self.Value());
+                         let previously_selectable = self.selection_api_applies();
++                        let was_date = self.is_date();
+ 
+                         *self.input_type.safe_borrow_mut(cx.no_gc()) =
+                             InputType::new_from_atom(attr.value().as_atom());
+@@ -2723,9 +2747,19 @@ impl VirtualMethods for HTMLInputElement {
+ 
+                         // Step 6
+                         let mut text_input = self.text_input.safe_borrow_mut(cx.no_gc());
+-                        let mut value = text_input.get_content();
++                        let mut value = match was_date {
++                            true => self.internal_value().root(),
++                            false => text_input.get_content(),
++                        };
+                         self.sanitize_value(&mut value);
+-                        text_input.set_content(value);
++                        text_input.set_content(self.text_to_show(value));
++                        if self.is_date() || was_date {
++                            *self.placeholder.safe_borrow_mut(cx.no_gc()) = match self.is_date() {
++                                true => DOMString::from(date_input_type::PLACEHOLDER),
++                                false => self.Placeholder(),
++                            }
++                            .traced();
++                        }
+                         self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
+ 
+                         // Set or remove the length restrictions depending on whether they apply
+@@ -2776,7 +2810,7 @@ impl VirtualMethods for HTMLInputElement {
+                 self.sanitize_value(&mut value);
+                 self.text_input
+                     .safe_borrow_mut(cx.no_gc())
+-                    .set_content(value);
++                    .set_content(self.text_to_show(value));
+                 self.update_placeholder_shown_state(cx.no_gc());
+             },
+             local_name!("maxlength") if self.does_minmaxlength_apply() => match *attr.value() {
+@@ -2803,7 +2837,7 @@ impl VirtualMethods for HTMLInputElement {
+                 },
+                 _ => panic!("Expected an AttrValue::Int"),
+             },
+-            local_name!("placeholder") => {
++            local_name!("placeholder") if !self.is_date() => {
+                 {
+                     let mut placeholder = self.placeholder.safe_borrow_mut(cx.no_gc());
+                     placeholder.clear();
+diff --git a/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs b/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs
+index 77dea34..9b9d543 100644
+--- a/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs
++++ b/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs
+@@ -11,6 +11,50 @@ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+ 
++/// navegador-win7: a data aparece e se digita como no Brasil. Para a página, o valor continua sendo ano-mês-dia.
++pub(crate) const PLACEHOLDER: &str = "dd/mm/aaaa";
++
++/// `2027-01-02` como `02/01/2027`.
++pub(crate) fn shown(value: &str) -> String {
++    let parts: Vec<_> = value.rsplit('-').collect();
++    if parts.len() == 3 { parts.join("/") } else { String::new() }
++}
++
++/// Põe as barras no que se digita: `0201` vira `02/01`, e `2/1/` vira `02/01/`.
++pub(crate) fn tidied(typed: &str) -> String {
++    if typed.is_valid_date_string() {
++        return shown(typed); // colada
++    }
++    let mut parts = vec![String::new()];
++    for letter in typed.chars() {
++        let most = if parts.len() == 3 { 4 } else { 2 };
++        let is_full = parts.last().is_some_and(|part| part.len() == most);
++        if letter.is_ascii_digit() {
++            if is_full && parts.len() == 3 {
++                break;
++            }
++            if is_full {
++                parts.push(String::new());
++            }
++            parts.last_mut().expect("there is always one").push(letter);
++        } else if matches!(letter, '/' | '-' | '.' | ' ') && parts.len() < 3 && parts.last().is_some_and(|part| !part.is_empty()) {
++            let part = parts.last_mut().expect("there is always one");
++            if part.len() == 1 {
++                part.insert(0, '0');
++            }
++            parts.push(String::new());
++        }
++    }
++    parts.join("/")
++}
++
++/// O valor do que está escrito. Vazio se ainda não é uma data.
++pub(crate) fn value_of(shown: &str) -> String {
++    let parts: Vec<_> = shown.rsplit('/').collect();
++    let value = parts.join("-");
++    if parts.len() == 3 && parts[0].len() == 4 && value.is_valid_date_string() { value } else { String::new() }
++}
++
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+ #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+ pub(crate) struct DateInputType {
+diff --git a/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs b/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs
+index 86ccc3b..4a4c760 100644
+--- a/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs
++++ b/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs
+@@ -38,10 +38,10 @@ use crate::dom::node::{Node, NodeTraits};
+ use crate::dom::shadowroot::shadowroot::ShadowRoot;
+ use crate::dom::shadowroot::ua_shadowroot::{SpecificShadowTree, UAShadowRoot};
+ 
+-const DEFAULT_FILE_INPUT_VALUE: &str = "No file chosen";
+-const DEFAULT_FILE_INPUT_MULTIPLE_VALUE: &str = "No files chosen";
+-const SELECTOR_BUTTON_TEXT: &str = "Choose file";
+-const SELECTOR_BUTTON_MULTIPLE_TEXT: &str = "Choose files";
++const DEFAULT_FILE_INPUT_VALUE: &str = "Nenhum arquivo";
++const DEFAULT_FILE_INPUT_MULTIPLE_VALUE: &str = "Nenhum arquivo";
++const SELECTOR_BUTTON_TEXT: &str = "Escolher arquivo";
++const SELECTOR_BUTTON_MULTIPLE_TEXT: &str = "Escolher arquivos";
+ 
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+ #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+diff --git a/engine/servo-script/dom/html/form_controls/text_control.rs b/engine/servo-script/dom/html/form_controls/text_control.rs
+index 956c5b4..be4fca6 100644
+--- a/engine/servo-script/dom/html/form_controls/text_control.rs
++++ b/engine/servo-script/dom/html/form_controls/text_control.rs
+@@ -90,6 +90,8 @@ pub(crate) trait TextControlElement {
+             },
+             EditingAction::Backspace(_) => (None, InputEventType::DeleteContentBackward),
+             EditingAction::Delete | EditingAction::DeleteWordForward => (None, InputEventType::DeleteContentForward),
++            EditingAction::Undo => (None, InputEventType::HistoryUndo),
++            EditingAction::Redo => (None, InputEventType::HistoryRedo),
+             EditingAction::InsertNewline | EditingAction::InsertParagraph
+                 if self.text_input().mode() == Lines::Multiple =>
+             {
+diff --git a/engine/servo-script/dom/html/form_controls/text_input.rs b/engine/servo-script/dom/html/form_controls/text_input.rs
+index d37c2c1..65a6156 100644
+--- a/engine/servo-script/dom/html/form_controls/text_input.rs
++++ b/engine/servo-script/dom/html/form_controls/text_input.rs
+@@ -158,8 +158,24 @@ pub struct TextInput<T: ClipboardProvider> {
+     pub(crate) previous_selection_range: Range<RopeIndex>,
+     #[no_trace]
+     pub(crate) selection_for_layout: Option<RangeAny<Utf32CodeUnits>>,
++
++    /// navegador-win7: para Ctrl+Z e Ctrl+Y, o texto antes de cada mudança de quem digita, e onde estava o cursor.
++    #[no_trace]
++    #[ignore_malloc_size_of = "Small, and only while someone is typing"]
++    history: History,
+ }
+ 
++#[derive(Default)]
++struct History {
++    undo: Vec<(String, RopeIndex)>,
++    redo: Vec<(String, RopeIndex)>,
++    /// Onde a última letra digitada deixou o cursor: as seguintes se desfazem junto com ela.
++    typing: Option<RopeIndex>,
++}
++
++/// Quantas mudanças dá para desfazer.
++const MOST_STEPS: usize = 100;
++
+ /// <https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes>
+ #[derive(Clone, Copy, PartialEq)]
+ pub enum InputEventType {
+@@ -170,6 +186,8 @@ pub enum InputEventType {
+     DeleteByCut,
+     DeleteContentBackward,
+     DeleteContentForward,
++    HistoryUndo,
++    HistoryRedo,
+ }
+ 
+ impl InputEventType {
+@@ -182,6 +200,8 @@ impl InputEventType {
+             Self::DeleteByCut => "deleteByCut",
+             Self::DeleteContentBackward => "deleteContentBackward",
+             Self::DeleteContentForward => "deleteContentForward",
++            Self::HistoryUndo => "historyUndo",
++            Self::HistoryRedo => "historyRedo",
+         }
+     }
+ 
+@@ -219,7 +239,48 @@ impl<T: ClipboardProvider> TextInput<T> {
+             was_last_change_by_set_content: true,
+             previous_selection_range: Default::default(),
+             selection_for_layout: None,
++            history: Default::default(),
++        }
++    }
++
++    /// navegador-win7: guarda como está antes de mudar. Letras seguidas contam como uma mudança só, até o espaço.
++    fn remember(&mut self, insert: &str) {
++        let is_letter = insert.chars().count() == 1 && !insert.starts_with(char::is_whitespace);
++        let goes_on = is_letter && self.history.typing == Some(self.edit_point) && !self.has_uncollapsed_selection();
++        self.history.redo.clear();
++        if !goes_on {
++            self.history.undo.push((self.get_content().to_string(), self.edit_point));
++            if self.history.undo.len() > MOST_STEPS {
++                self.history.undo.remove(0);
++            }
+         }
++        self.history.typing = None;
++    }
++
++    fn undo_or_redo(&mut self, is_redo: bool) -> KeyReaction {
++        let now = (self.get_content().to_string(), self.edit_point);
++        let history = &mut self.history;
++        let (from, to, kind) = match is_redo {
++            true => (&mut history.redo, &mut history.undo, InputEventType::HistoryRedo),
++            false => (&mut history.undo, &mut history.redo, InputEventType::HistoryUndo),
++        };
++        let Some((text, edit_point)) = from.pop() else {
++            return KeyReaction::Nothing;
++        };
++        to.push(now);
++        history.typing = None;
++        self.rope = Rope::new(text);
++        self.was_last_change_by_set_content = false;
++        self.clear_selection();
++        self.edit_point = self.rope.normalize_index(edit_point);
++        KeyReaction::DispatchInput(None, kind)
++    }
++
++    /// navegador-win7: troca o texto pelo mesmo, arrumado, sem contar como outra mudança.
++    pub(crate) fn tidy_content(&mut self, content: &str) {
++        self.rope = Rope::new(content.to_owned());
++        self.clear_selection_to_end();
++        self.history.typing = self.history.typing.map(|_| self.edit_point);
+     }
+ 
+     pub fn edit_point(&self) -> RopeIndex {
+@@ -427,6 +488,8 @@ impl<T: ClipboardProvider> TextInput<T> {
+         };
+         let string_to_insert = self.mode.normalize(string_to_insert);
+ 
++        self.remember(&string_to_insert);
++        let is_typing = string_to_insert.chars().count() == 1;
+         let start = self.selection_start();
+         let end = self.selection_end();
+         let end_index_of_insertion = self.rope.replace_range(start..end, string_to_insert);
+@@ -434,6 +497,7 @@ impl<T: ClipboardProvider> TextInput<T> {
+         self.was_last_change_by_set_content = false;
+         self.clear_selection();
+         self.edit_point = end_index_of_insertion;
++        self.history.typing = is_typing.then_some(self.edit_point);
+     }
+ 
+     pub fn modify_edit_point(&mut self, amount: isize, movement: RopeMovement) {
+@@ -608,10 +672,10 @@ impl<T: ClipboardProvider> TextInput<T> {
+                     KeyReaction::Nothing
+                 }
+             },
++            EditingAction::Undo => self.undo_or_redo(false),
++            EditingAction::Redo => self.undo_or_redo(true),
+             EditingAction::SelectAll |
+             EditingAction::Clipboard(..) |
+-            EditingAction::Redo |
+-            EditingAction::Undo |
+             EditingAction::StartComposition => KeyReaction::Nothing,
+         }
+     }
+@@ -731,6 +795,7 @@ impl<T: ClipboardProvider> TextInput<T> {
+     /// Newline stripping only happens for incremental updates to the [`Rope`] as `<input>`
+     /// elements currently need to store unsanitized values while being created.
+     pub fn set_content(&mut self, content: DOMString) {
++        self.history = Default::default();
+         self.rope = Rope::new(content.str().replace("\r\n", "\n").replace("\r", "\n"));
+         self.was_last_change_by_set_content = true;
+ 
 diff --git a/engine/servo-script/dom/indexeddb/idbdatabase.rs b/engine/servo-script/dom/indexeddb/idbdatabase.rs
 index 8e3d7d3..e9474d6 100644
 --- a/engine/servo-script/dom/indexeddb/idbdatabase.rs

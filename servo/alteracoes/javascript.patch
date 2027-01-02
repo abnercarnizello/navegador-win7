@@ -690,6 +690,21 @@ index 8c09edb..cceefc3 100644
      /// All the words; none if this program or system does not let them be found. `is_heap` says whether the memory at an address is the collector's own.
      #[inline(never)]
      pub fn words(is_heap: &dyn Fn(usize) -> bool) -> Option<Words> {
+diff --git a/js/servo/mozjs/src/engine/builtin.rs b/js/servo/mozjs/src/engine/builtin.rs
+index a7de87c..c1b2797 100644
+--- a/js/servo/mozjs/src/engine/builtin.rs
++++ b/js/servo/mozjs/src/engine/builtin.rs
+@@ -265,7 +265,9 @@ pub(crate) unsafe fn ExecuteRegExpNoStatics(
+     let which = if test { Builtin::RegExpTest } else { Builtin::RegExpExec };
+     let regexp = to_object(*reobj.ptr).into();
+     let Some(v) = cx.call_builtin(which, regexp, &[text]) else { return false };
+-    *rval.ptr = from_value(v);
++    // navegador-win7: sem achar, é nulo também no teste. O `false` daqui passava por achado, e `pattern` aceitava tudo.
++    let found = from_value(v);
++    *rval.ptr = if test && found.is_boolean() && !found.to_boolean() { crate::sys::jsval::NullValue() } else { found };
+     let last = cx.scope().get_named(to_object(*reobj.ptr).into(), "lastIndex");
+     let Some(last) = cx.checked(last) else { return false };
+     *indexp = last.as_number().unwrap_or(0.0) as usize;
 diff --git a/js/servo/mozjs/src/engine/gc.rs b/js/servo/mozjs/src/engine/gc.rs
 index 2fc730f..efe7156 100644
 --- a/js/servo/mozjs/src/engine/gc.rs

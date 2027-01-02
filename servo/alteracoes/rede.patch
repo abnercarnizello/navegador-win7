@@ -222,7 +222,7 @@ index 978c331..dbfa230 100644
          }
      };
 diff --git a/engine/servo-net/fetch/methods.rs b/engine/servo-net/fetch/methods.rs
-index 7b56222..36fc69c 100644
+index 7b56222..61e53e8 100644
 --- a/engine/servo-net/fetch/methods.rs
 +++ b/engine/servo-net/fetch/methods.rs
 @@ -5,6 +5,7 @@
@@ -285,6 +285,25 @@ index 7b56222..36fc69c 100644
              } else if request.mode == RequestMode::SameOrigin {
                  Response::network_error(NetworkError::CrossOriginResponse)
              } else if request.mode == RequestMode::NoCors {
+@@ -1612,7 +1642,8 @@ pub fn should_request_be_blocked_as_mixed_content(
+     }
+ 
+     // 1.2. request’s URL is a potentially trustworthy URL.
+-    if is_url_potentially_trustworthy(protocol_registry, &request.current_url()) {
++    // navegador-win7: um `blob:` não passa pela rede. O de uma página salva no computador não tem origem, e era barrado.
++    if is_url_potentially_trustworthy(protocol_registry, &request.current_url()) || request.current_url().scheme() == "blob" {
+         return false;
+     }
+ 
+@@ -1653,7 +1684,7 @@ pub fn should_response_be_blocked_as_mixed_content(
+     if response
+         .actual_response()
+         .url()
+-        .is_some_and(|response_url| is_url_potentially_trustworthy(protocol_registry, response_url))
++        .is_some_and(|url| is_url_potentially_trustworthy(protocol_registry, url) || url.scheme() == "blob")
+     {
+         return false;
+     }
 diff --git a/engine/servo-net/http_cache.rs b/engine/servo-net/http_cache.rs
 index 8be74c9..903445e 100644
 --- a/engine/servo-net/http_cache.rs

@@ -50,7 +50,7 @@ index b2367d9..3e76701 100644
              // For another app. A search would send what is in it to the search engine.
              "mailto" => url.path().contains('@'),
 diff --git a/src/browser.rs b/src/browser.rs
-index 45d8292..5bf1ce5 100644
+index 45d8292..897a039 100644
 --- a/src/browser.rs
 +++ b/src/browser.rs
 @@ -94,6 +94,7 @@ use crate::bookmarks::{Bookmarks, Place};
@@ -139,7 +139,7 @@ index 45d8292..5bf1ce5 100644
      let servo = ServoBuilder::default()
          .opts(engine_options)
          .preferences(preferences)
-@@ -3484,20 +3506,20 @@ fn start_engine(
+@@ -3484,20 +3506,25 @@ fn start_engine(
      servo.keep_left_pages_for(KEEP_LEFT_PAGES_FOR);
      proxies.set_downloader(servo.network_manager().downloader());
      // The normal windows see to it.
@@ -159,6 +159,11 @@ index 45d8292..5bf1ce5 100644
  
      let content = Rc::new(UserContentManager::new(&servo));
      extensions.install(&content)?;
++    content.add_script(Rc::new(servo::UserScript::new(include_str!("campos.js").to_owned(), None)));
++    if settings.protect_requests.unwrap_or(true) {
++        let says_no = "Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get(){return true},enumerable:true,configurable:true})";
++        content.add_script(Rc::new(servo::UserScript::new(says_no.to_owned(), None)));
++    }
 +    if has_flash {
 +        let sites = serde_json::to_string(&settings.flash_on)?;
 +        let script = format!("window.__flash_sites__={sites};{}", include_str!("flash.js"));
@@ -167,7 +172,7 @@ index 45d8292..5bf1ce5 100644
      Ok(Rc::new(Shared {
          servo,
          extensions,
-@@ -3892,8 +3914,21 @@ fn copied_extensions() -> Vec<PathBuf> {
+@@ -3892,8 +3919,21 @@ fn copied_extensions() -> Vec<PathBuf> {
  }
  
  /// Where Sanderling keeps its own files for this user.
@@ -189,7 +194,7 @@ index 45d8292..5bf1ce5 100644
      if cfg!(windows) {
          folder("LOCALAPPDATA").map(|folder| folder.join(NAME))
      } else if cfg!(target_os = "macos") {
-@@ -3901,7 +3936,7 @@ pub fn data_folder() -> Result<PathBuf, Box<dyn Error>> {
+@@ -3901,7 +3941,7 @@ pub fn data_folder() -> Result<PathBuf, Box<dyn Error>> {
      } else {
          folder("XDG_DATA_HOME")
              .or_else(|| Some(folder("HOME")?.join(".local/share")))
@@ -874,3 +879,37 @@ index f15e2a4..4dfe77b 100644
          for (index, (site, place)) in self.sites.iter().zip(&layout.sites).enumerate() {
              if self.hovered == Some(index) {
                  canvas.fill(&rounded(*place, 10.0, scale), colors.hover);
+diff --git a/src/tabs.rs b/src/tabs.rs
+index 9901eea..c2cbfec 100644
+--- a/src/tabs.rs
++++ b/src/tabs.rs
+@@ -58,6 +58,10 @@ const REST_AFTER: Duration = Duration::from_secs(3);
+ const SETTLING: Duration = Duration::from_millis(500);
+ /// While the page in view is loading, that would hold it up, so it waits up to this much longer.
+ const RELEASE_LIMIT: Duration = Duration::from_secs(20);
++/// navegador-win7: fora a da frente, quantas abas ficam prontas até a hora de dormir. As outras dormem logo, e a memória não cresce com o
++/// número de abas.
++const KEPT_READY: usize = 3;
++const SLEEP_OF_THE_REST: Duration = Duration::from_secs(30);
+ /// Answers with where a page is scrolled to, or with null if it has something that would be lost.
+ const MAY_SLEEP: &str = r#"(() => {
+   const isEdited = (field) => {
+@@ -934,6 +938,9 @@ impl Tabs {
+         }
+         if let Some(sleep_after) = self.sleep_after.get() {
+             let mut tired = Vec::new();
++            let mut left: Vec<_> = self.tabs.borrow().iter().filter_map(|tab| tab.left_at).collect();
++            left.sort_by(|one, other| other.cmp(one));
++            let ready_since = left.get(KEPT_READY - 1).copied();
+             for tab in self.tabs.borrow_mut().iter_mut() {
+                 let (Some(left_at), Some(webview)) = (tab.left_at, &tab.webview) else {
+                     continue;
+@@ -949,6 +956,8 @@ impl Tabs {
+                 if !can_sleep {
+                     continue;
+                 }
++                let is_one_of_the_rest = ready_since.is_some_and(|since| left_at < since);
++                let sleep_after = if is_one_of_the_rest { sleep_after.min(SLEEP_OF_THE_REST) } else { sleep_after };
+                 if left_at + sleep_after > now {
+                     at(left_at + sleep_after);
+                     continue;

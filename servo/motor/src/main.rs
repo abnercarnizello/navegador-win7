@@ -40,7 +40,7 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, Window, WindowId};
 
 const LINHA: f64 = 38.0; // pontos por passo da roda, como no servoshell
-const PAGINA_JS: &str = concat!(include_str!("pagina.js"), include_str!("flash.js"));
+const PAGINA_JS: &str = concat!(include_str!("pagina.js"), include_str!("flash.js"), include_str!("campos.js"));
 /// Separa HTML de texto no que o pagina.js manda para a área de transferência.
 const MARCA: &str = "\u{1}html\u{1}";
 /// Recados do pagina.js ao motor, por prompt(), que é síncrono: ler o guardado, guardar, baixar.
