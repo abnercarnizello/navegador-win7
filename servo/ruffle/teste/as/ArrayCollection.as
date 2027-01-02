@@ -1,0 +1,1 @@
+package { import flash.utils.*; public class ArrayCollection implements IExternalizable { public var source:Array; public function ArrayCollection(a:Array=null){ source=a; } public function readExternal(i:IDataInput):void{ source=i.readObject() as Array; } public function writeExternal(o:IDataOutput):void{ o.writeObject(source); } } }

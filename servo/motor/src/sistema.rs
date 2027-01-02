@@ -44,7 +44,7 @@ mod win {
     use windows_sys::Win32::System::Pipes::*;
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteW, FOLDERID_Downloads, SHGetKnownFolderPath};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use winit::platform::windows::WindowAttributesExtWindows;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -60,6 +60,21 @@ mod win {
             Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as HWND,
             _ => null_mut(),
         }
+    }
+
+    /// Se nenhum ponto de uma grade de 12 por 12 na janela é dela na tela.
+    pub fn coberta(j: &Window) -> bool {
+        let h = hwnd(j);
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        let mut o = POINT { x: 0, y: 0 };
+        if unsafe { IsWindowVisible(h) == 0 || GetClientRect(h, &mut r) == 0 || ClientToScreen(h, &mut o) == 0 } || r.right < 8 || r.bottom < 8 {
+            return false;
+        }
+        let em = |i: i32, tamanho: i32| 2 + (tamanho - 5) * i / 11;
+        (0..144).all(|i| unsafe {
+            let p = POINT { x: o.x + em(i % 12, r.right), y: o.y + em(i / 12, r.bottom) };
+            GetAncestor(WindowFromPoint(p), GA_ROOT) != h
+        })
     }
 
     pub fn atributos() -> WindowAttributes {
@@ -184,6 +199,12 @@ mod win {
         }
     }
 
+    /// Abre no programa que o Windows usa para este tipo de arquivo.
+    pub fn abrir(p: &Path) -> bool {
+        let p = w(&p.to_string_lossy());
+        unsafe { ShellExecuteW(null_mut(), null(), p.as_ptr(), null(), null(), SW_SHOWNORMAL) as usize > 32 }
+    }
+
     /// Janela "Abrir" do Windows. `tipos` são extensões sem ponto.
     pub fn escolher(j: &Window, tipos: &[String]) -> Option<PathBuf> {
         let mut nome = [0u16; 4096];
@@ -270,6 +291,9 @@ pub use outro::*;
 mod outro {
     use super::*;
 
+    pub fn coberta(_: &Window) -> bool {
+        false
+    }
     pub fn atributos() -> WindowAttributes {
         Window::default_attributes().with_title("Navegador").with_visible(false)
     }
@@ -289,6 +313,10 @@ mod outro {
     }
     pub fn downloads() -> PathBuf {
         std::env::temp_dir()
+    }
+    pub fn abrir(p: &Path) -> bool {
+        eprintln!("ABRIR {}", p.display());
+        true
     }
     pub fn escolher(_: &Window, tipos: &[String]) -> Option<PathBuf> {
         eprintln!("ESCOLHER {tipos:?}");

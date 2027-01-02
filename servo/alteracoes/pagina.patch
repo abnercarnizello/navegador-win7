@@ -1,0 +1,1457 @@
+diff --git a/engine/servo-constellation/constellation.rs b/engine/servo-constellation/constellation.rs
+index dd65ce1..0ada549 100644
+--- a/engine/servo-constellation/constellation.rs
++++ b/engine/servo-constellation/constellation.rs
+@@ -1550,7 +1550,7 @@ where
+                     .take_if(|(_, spare)| event_loop == Some(spare.id()));
+                 let has_pages = |id| self.pipelines.values().any(|page| page.event_loop.id() == id);
+                 if event_loop.is_some_and(has_pages) {
+-                    let reason = "The process of this page has ended".to_owned();
++                    let reason = "O processo desta página terminou".to_owned();
+                     self.handle_panic(event_loop, reason, None);
+                 }
+             },
+@@ -7073,8 +7073,19 @@ where
+             let page_id = BrowsingContextId::from(webview_id);
+             let too_far = || {
+                 let mut pages = 0;
++                // navegador-win7: num sistema com moldura, cada tela que passou pelo quadro ficava inteira, até 20.
++                let mut frames = FxHashMap::<BrowsingContextId, usize>::default();
+                 move |(index, diff): &(usize, &SessionHistoryDiff)| {
+-                    let is_too_far = pages >= history_length || *index >= MAX_ALIVE_ENTRIES;
++                    let mut is_too_far = pages >= history_length || *index >= MAX_ALIVE_ENTRIES;
++                    if let SessionHistoryDiff::BrowsingContext {
++                        browsing_context_id,
++                        ..
++                    } = diff
++                    {
++                        let left = frames.entry(*browsing_context_id).or_default();
++                        is_too_far |= *left >= history_length;
++                        *left += 1;
++                    }
+                     if let SessionHistoryDiff::BrowsingContext {
+                         browsing_context_id,
+                         ..
+@@ -7112,7 +7123,7 @@ where
+ 
+     /// Added for Sanderling: lets go of the pages that were left as long ago as
+     /// `keep_left_pages_for`. The history then has only their addresses and how far they were
+-    /// scrolled. A page stays if the user would lose what they have typed there.
++    /// scrolled. A page stays ten times as long if the user would lose what they have typed there.
+     #[servo_tracing::instrument(skip_all)]
+     fn let_go_of_left_pages(&mut self) {
+         self.look_for_left_pages_at = None;
+@@ -7138,11 +7149,12 @@ where
+                     pipeline.browsing_context_id == page_id &&
+                         // Others cannot be loaded again, or not without sending a form again.
+                         matches!(pipeline.url.scheme(), "http" | "https") &&
+-                        pipeline.load_data.method.as_str() == "GET" &&
+-                        !self.has_edits(pipeline),
++                        pipeline.load_data.method.as_str() == "GET",
+                 ) else {
+                     continue;
+                 };
++                // navegador-win7: a página com texto digitado também sai, mais tarde: é o caso da tela de entrada do sistema.
++                let keep_for = if self.has_edits(pipeline) { keep_for * 10 } else { keep_for };
+                 let due_at = left_at + keep_for;
+                 if due_at > now {
+                     next = Some(next.map_or(due_at, |next: Instant| next.min(due_at)));
+diff --git a/engine/servo-constellation/gateway.rs b/engine/servo-constellation/gateway.rs
+index b6f87ae..7bc6eb3 100644
+--- a/engine/servo-constellation/gateway.rs
++++ b/engine/servo-constellation/gateway.rs
+@@ -508,6 +508,18 @@ impl Rights {
+         }
+     }
+ 
++    /// navegador-win7: o mesmo para o que se guarda, que dentro de outro site tem nome próprio. Ver `net_traits::sites::split`.
++    fn can_keep_for(&self, origin: &ImmutableOrigin) -> bool {
++        let ImmutableOrigin::Tuple(scheme, Host::Domain(host), port) = origin else {
++            return self.can_have(origin);
++        };
++        match net_traits::sites::split(host).map(|(inner, _)| Host::parse(inner)) {
++            Some(Ok(inner)) => self.can_have(&ImmutableOrigin::Tuple(scheme.clone(), inner, *port)),
++            Some(Err(_)) => false,
++            None => self.can_have(origin),
++        }
++    }
++
+     /// Whether the process may have the data of the site at this address, such as its cookies.
+     fn owns(&self, url: &ServoUrl) -> bool {
+         self.is_right_kind_for(url) && self.can_have(&url.origin())
+@@ -607,7 +619,11 @@ impl Rights {
+         let client = request.client.as_ref();
+         let is_referrer_right = self.may_refer(&request.referrer) ||
+             referrer_url(&request.referrer)
+-                .is_some_and(|url| starter.referrer.as_ref() == Some(&url.origin()));
++                .is_some_and(|url| {
++                    starter.referrer.as_ref() == Some(&url.origin()) ||
++                        // navegador-win7: a origem de um arquivo é outra a cada vez. Sem isto, link de página salva não abria.
++                        url.scheme() == "file" && starter.referrer.as_ref().is_some_and(|origin| !origin.is_tuple())
++                });
+         is_origin_right(&request.origin) &&
+             client.is_none_or(|client| is_origin_right(&client.origin)) &&
+             is_referrer_right &&
+@@ -693,7 +709,7 @@ impl Rights {
+             WebStorageThreadMsg::GetItem(_, _, _, origin, _) |
+             WebStorageThreadMsg::SetItem(_, _, _, origin, _, _) |
+             WebStorageThreadMsg::RemoveItem(_, _, _, origin, _) |
+-            WebStorageThreadMsg::Clear(_, _, _, origin) => self.can_have(origin),
++            WebStorageThreadMsg::Clear(_, _, _, origin) => self.can_keep_for(origin),
+             WebStorageThreadMsg::Clone { .. } => true,
+             WebStorageThreadMsg::ListOrigins(..) |
+             WebStorageThreadMsg::ClearDataForSites(..) |
+@@ -721,13 +737,13 @@ impl Rights {
+                 SyncOperation::DeleteDatabase(_, origin, ..) |
+                 SyncOperation::Version(_, origin, ..) |
+                 SyncOperation::AbortPendingUpgrades { origin, .. } |
+-                SyncOperation::NotifyEndOfVersionChange { origin, .. } => self.can_have(origin),
++                SyncOperation::NotifyEndOfVersionChange { origin, .. } => self.can_keep_for(origin),
+                 SyncOperation::ProcessEnded(_) |
+                 SyncOperation::Forget(..) |
+                 SyncOperation::Exit(_) => false,
+             },
+             IndexedDBThreadMsg::Async(origin, ..) |
+-            IndexedDBThreadMsg::AsyncSchemaOperation { origin, .. } => self.can_have(origin),
++            IndexedDBThreadMsg::AsyncSchemaOperation { origin, .. } => self.can_keep_for(origin),
+             IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
+             IndexedDBThreadMsg::CollectMemoryReport(_) => false,
+         }
+@@ -737,7 +753,7 @@ impl Rights {
+         match message {
+             ClientStorageThreadMessage::Persisted { origin, .. } |
+             ClientStorageThreadMessage::Persist { origin, .. } |
+-            ClientStorageThreadMessage::Estimate { origin, .. } => self.can_have(origin),
++            ClientStorageThreadMessage::Estimate { origin, .. } => self.can_keep_for(origin),
+             // Only the browser itself and its managers of databases and caches use these.
+             ClientStorageThreadMessage::ObtainBottleMap { .. } |
+             ClientStorageThreadMessage::CreateDatabase { .. } |
+@@ -753,7 +769,7 @@ impl Rights {
+             CacheStorageThreadMessage::HasCache { origin, .. } |
+             CacheStorageThreadMessage::OpenCache { origin, .. } |
+             CacheStorageThreadMessage::Keys { origin, .. } |
+-            CacheStorageThreadMessage::DeleteCache { origin, .. } => self.can_have(origin),
++            CacheStorageThreadMessage::DeleteCache { origin, .. } => self.can_keep_for(origin),
+             CacheStorageThreadMessage::Forget(..) | CacheStorageThreadMessage::Exit(_) => false,
+         }
+     }
+diff --git a/engine/servo-layout/display_list/stacking_context.rs b/engine/servo-layout/display_list/stacking_context.rs
+index 33dd1b9..687baf7 100644
+--- a/engine/servo-layout/display_list/stacking_context.rs
++++ b/engine/servo-layout/display_list/stacking_context.rs
+@@ -28,6 +28,7 @@ use style::dom::OpaqueNode;
+ use style::properties::ComputedValues;
+ use style::selector_parser::PseudoElement;
+ use style::values::computed::angle::Angle;
++use style::values::specified::box_::DisplayInside;
+ use style::values::computed::{ClipRectOrAuto, Length, TextDecorationLine};
+ use style::values::generics::box_::{OverflowClipMarginBox, Perspective};
+ use style::values::generics::transform::{
+@@ -82,6 +83,10 @@ pub(crate) struct ContainingBlock {
+ 
+     /// Whether current containing block established a scroll frame.
+     established_scroll_frame: bool,
++
++    /// navegador-win7: dentro de uma linha ou grupo de linhas, onde fica a tabela. É nela que um cabeçalho `sticky` pode andar; preso à
++    /// própria linha, nunca saía do lugar.
++    table_rect: Option<PhysicalRect<Au>>,
+ }
+ 
+ impl ContainingBlock {
+@@ -100,6 +105,7 @@ impl ContainingBlock {
+             rect,
+             accumulated_reference_frame_offset,
+             established_scroll_frame,
++            table_rect: None,
+         }
+     }
+ 
+@@ -879,6 +885,7 @@ impl BoxFragment {
+             stacking_context_tree,
+             containing_block.scroll_node_id,
+             &containing_block.rect,
++            &containing_block.table_rect,
+             &new_scroll_frame_size,
+             containing_block.established_scroll_frame,
+         );
+@@ -1021,7 +1028,7 @@ impl BoxFragmentWithStyle<'_> {
+         let content_rect = self
+             .content_rect()
+             .translate(containing_block.rect.origin.to_vector());
+-        let containing_block_for_descendants = ContainingBlock::new(
++        let mut containing_block_for_descendants = ContainingBlock::new(
+             content_rect,
+             new_scroll_node_id,
+             new_scroll_frame_size,
+@@ -1029,6 +1036,15 @@ impl BoxFragmentWithStyle<'_> {
+             containing_block.accumulated_reference_frame_offset,
+             established_scroll_frame,
+         );
++        if matches!(
++            style.get_box().display.inside(),
++            DisplayInside::TableRow |
++                DisplayInside::TableRowGroup |
++                DisplayInside::TableHeaderGroup |
++                DisplayInside::TableFooterGroup
++        ) {
++            containing_block_for_descendants.table_rect = containing_block.table_rect.or(Some(containing_block.rect));
++        }
+ 
+         // Create a new `ContainingBlockInfo` for descendants depending on
+         // whether or not this fragment establishes a containing block for
+@@ -1280,6 +1296,7 @@ impl BoxFragment {
+         stacking_context_tree: &mut StackingContextTree,
+         parent_scroll_node_id: ScrollTreeNodeId,
+         containing_block_rect: &PhysicalRect<Au>,
++        table_rect: &Option<PhysicalRect<Au>>,
+         scroll_frame_size: &Option<LayoutSize>,
+         established_scroll_frame: bool,
+     ) -> Option<ScrollTreeNodeId> {
+@@ -1349,7 +1366,9 @@ impl BoxFragment {
+             .paint_info
+             .scroll_tree
+             .get_node(parent_scroll_node_id);
++        let inside_table = table_rect.map(|table| containing_block_rect.origin - table.origin).unwrap_or_default();
+         let sticky_offset_boundary = match parent_scroll_node.info {
++            _ if let Some(table_rect) = table_rect => table_rect,
+             SpatialTreeNodeInfo::Scroll(ref scrollable_node_info) if established_scroll_frame => {
+                 let content_rect = &scrollable_node_info.content_rect;
+                 &PhysicalRect::new(
+@@ -1369,10 +1388,10 @@ impl BoxFragment {
+         // containing block. Note that |border_rect| is already in the coordinate system of the
+         // containing block.
+         let distance_from_border_box_to_cb = PhysicalSides::new(
+-            border_rect.min_y(),
+-            sticky_offset_boundary.width() - border_rect.max_x(),
+-            sticky_offset_boundary.height() - border_rect.max_y(),
+-            border_rect.min_x(),
++            border_rect.min_y() + inside_table.y,
++            sticky_offset_boundary.width() - border_rect.max_x() - inside_table.x,
++            sticky_offset_boundary.height() - border_rect.max_y() - inside_table.y,
++            border_rect.min_x() + inside_table.x,
+         );
+         // Shrinks the signed distance by the margin, producing a limit on how much we can shift
+         // the sticky positioned box without forcing the margin to move outside of the containing
+diff --git a/engine/servo-script/dom/audio/audiocontext.rs b/engine/servo-script/dom/audio/audiocontext.rs
+index e9ce2ae..89aebdf 100644
+--- a/engine/servo-script/dom/audio/audiocontext.rs
++++ b/engine/servo-script/dom/audio/audiocontext.rs
+@@ -102,6 +102,7 @@ impl AudioContext {
+         let pipeline_id = window.pipeline_id();
+         let context = AudioContext::new_inherited(options, pipeline_id)?;
+         let context = reflect_dom_object_with_proto(cx, Box::new(context), window, proto);
++        window.close_with_page(&context.context.audio_context_impl());
+         context.resume();
+         Ok(context)
+     }
+diff --git a/engine/servo-script/dom/canvas/2d/canvas_state.rs b/engine/servo-script/dom/canvas/2d/canvas_state.rs
+index 49f302f..76312ec 100644
+--- a/engine/servo-script/dom/canvas/2d/canvas_state.rs
++++ b/engine/servo-script/dom/canvas/2d/canvas_state.rs
+@@ -2071,6 +2071,7 @@ impl CanvasState {
+             ));
+ 
+             let mut snapshot = receiver.recv().unwrap().to_owned();
++            snapshot.disguise();
+             // Sanderling: straight into the page's array. The snapshot may be shared with an
+             // image bitmap, and changing it or making a vector of it would copy it.
+             if snapshot.size() == size {
+diff --git a/engine/servo-script/dom/css/styleblock.rs b/engine/servo-script/dom/css/styleblock.rs
+index 79f13fe..52f2d8c 100644
+--- a/engine/servo-script/dom/css/styleblock.rs
++++ b/engine/servo-script/dom/css/styleblock.rs
+@@ -377,10 +377,14 @@ impl StyleBlock {
+             if matches!(owner, StyleSheetListOwner::ShadowRoot(_)) {
+                 owner.invalidate_stylesheets(no_gc);
+             }
+-            let _ = self
++            let key = self
+                 .stylesheetcontents_cache_key
+                 .safe_borrow_mut(no_gc)
+                 .take();
++            // navegador-win7: a folha que ninguém mais usa sai da tabela; senão cada versão de um <style> reescrito ficava.
++            if let Some(key) = key.filter(|key| key.is_uniquely_owned()) {
++                StylesheetContentsCache::remove(key);
++            }
+         }
+     }
+ }
+diff --git a/engine/servo-script/dom/document/document.rs b/engine/servo-script/dom/document/document.rs
+index 4c70316..952894a 100644
+--- a/engine/servo-script/dom/document/document.rs
++++ b/engine/servo-script/dom/document/document.rs
+@@ -190,6 +190,7 @@ use crate::dom::globalscope::GlobalScope;
+ use crate::dom::hashchangeevent::HashChangeEvent;
+ use crate::dom::history::History;
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
++use crate::dom::html::form_controls::input_type::InputType;
+ use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
+ use crate::dom::html::htmlareaelement::HTMLAreaElement;
+ use crate::dom::html::htmlbaseelement::HTMLBaseElement;
+@@ -3586,6 +3587,18 @@ impl Document {
+     /// Added for Sanderling: the user has typed or chosen something, so this page is not dropped
+     /// from the history after a while.
+     pub(crate) fn note_edit(&self) {
++        // navegador-win7: numa tela de entrada não há o que perder, e a página que vem depois dela é a maior.
++        if !self.is_edited.get() &&
++            self.upcast::<Node>()
++                .traverse_preorder(ShadowIncluding::No)
++                .filter_map(DomRoot::downcast::<HTMLInputElement>)
++                .any(|input| {
++                    matches!(*input.input_type(), InputType::Password(_)) &&
++                        input.upcast::<Node>().is_being_rendered(None)
++                })
++        {
++            return;
++        }
+         if !self.is_edited.replace(true) && !self.window_detached() {
+             let _ = (self.window.as_global_scope().script_to_constellation_chan())
+                 .send(ScriptToConstellationMessage::EditedByUser);
+diff --git a/engine/servo-script/dom/globalscope/globalscope.rs b/engine/servo-script/dom/globalscope/globalscope.rs
+index a70ccc6..4de8f51 100644
+--- a/engine/servo-script/dom/globalscope/globalscope.rs
++++ b/engine/servo-script/dom/globalscope/globalscope.rs
+@@ -36,6 +36,7 @@ use js::rust::{
+ use js::{JSCLASS_IS_DOMJSCLASS, JSCLASS_IS_GLOBAL};
+ use net_traits::blob_url_store::BlobBuf;
+ use net_traits::cookie_context::FramePlace;
++use net_traits::pub_domains::reg_suffix;
+ use net_traits::filemanager_thread::{
+     FileManagerResult, FileManagerThreadMsg, ReadFileProgress, RelativePos,
+ };
+@@ -401,7 +402,35 @@ impl GlobalScope {
+         }
+ 
+         // Step 4: Return key.
+-        Some(key)
++        // navegador-win7: a de um site dentro de outro é separada.
++        Some(if self.is_third_party() { self.storage_origin() } else { key })
++    }
++
++    /// navegador-win7: uma página de outro site que não o da aba, ou um worker dela. As de extensões contam como da casa.
++    pub(crate) fn is_third_party(&self) -> bool {
++        self.frame_place().is_some_and(|place| place.is_foreign) &&
++            self.origin().immutable().scheme() != Some(servo_url::origin::EXTENSION_SCHEME)
++    }
++
++    /// navegador-win7: em nome de quem se guarda. O que um site guarda dentro de outro fica separado pelo de fora, para não reconhecer
++    /// em toda parte quem o vê. Endereços IPv6 ficam como estão: não cabem num nome.
++    pub(crate) fn storage_origin(&self) -> ImmutableOrigin {
++        let origin = self.origin().immutable().clone();
++        let ImmutableOrigin::Tuple(scheme, host, port) = &origin else {
++            // As páginas salvas neste computador dividem um guardado só, como no Chrome.
++            let is_saved_page = self.get_url().scheme() == "file" && self.downcast::<Window>().is_some_and(Window::is_top_level);
++            return match is_saved_page {
++                true => ImmutableOrigin::Tuple("file".into(), url::Host::Domain("localhost".into()), 0),
++                false => origin,
++            };
++        };
++        if !self.is_third_party() || matches!(host, url::Host::Ipv6(_)) {
++            return origin;
++        }
++        let top = self.frame_place().and_then(|place| place.top.host().map(ToString::to_string));
++        let top = top.map_or_else(|| "nenhum".to_owned(), |top| reg_suffix(&top).to_owned());
++        let host = net_traits::sites::join(&host.to_string(), &top);
++        ImmutableOrigin::Tuple(scheme.clone(), url::Host::Domain(host), *port)
+     }
+ 
+     pub(crate) fn webview_id(&self) -> Option<WebViewId> {
+diff --git a/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs b/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs
+index f0bb2a1..09dd4ff 100644
+--- a/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs
++++ b/engine/servo-script/dom/html/embedded_content/htmlimageelement.rs
+@@ -74,7 +74,7 @@ use crate::dom::window::Window;
+ use crate::dom::{RootedPromise, TracedPromise};
+ use crate::event_loop::document_loader::{LoadBlocker, LoadType};
+ use crate::event_loop::script_thread::ScriptThread;
+-use crate::fetch::fetch::{RequestWithGlobalScope, create_a_potential_cors_request};
++use crate::fetch::fetch::{RequestWithGlobalScope, create_a_potential_cors_request_with_claim};
+ use crate::fetch::network_listener::{
+     self, FetchResponseListener, ImageToLoad, ResourceTimingListener,
+ };
+@@ -373,9 +373,9 @@ impl HTMLImageElement {
+         // https://html.spec.whatwg.org/multipage/#update-the-image-data steps 17-20
+         // This function is also used to prefetch an image in `script::dom::servoparser::prefetch`.
+         let global = document.global();
+-        let mut request = create_a_potential_cors_request(
++        let mut request = create_a_potential_cors_request_with_claim(
+             Some(window.webview_id()),
+-            img_url.clone(),
++            crate::url::ensure_blob_referenced_by_url_is_kept_alive(&global, img_url.clone()),
+             Destination::Image,
+             cors_setting_for_element(self.upcast()),
+             None,
+diff --git a/engine/servo-script/dom/html/form_controls/htmlinputelement.rs b/engine/servo-script/dom/html/form_controls/htmlinputelement.rs
+index e07b7ba..90580c0 100644
+--- a/engine/servo-script/dom/html/form_controls/htmlinputelement.rs
++++ b/engine/servo-script/dom/html/form_controls/htmlinputelement.rs
+@@ -62,6 +62,7 @@ use crate::dom::eventtarget::EventTarget;
+ use crate::dom::filelist::FileList;
+ use crate::dom::filesystementry::FileSystemEntry;
+ use crate::dom::html::form_controls::input_type::radio_input_type::perform_radio_group_validation;
++use crate::dom::html::form_controls::input_type::date_input_type;
+ use crate::dom::html::form_controls::input_type::{
+     InputActivationType, InputType, ValueChangeEvents,
+ };
+@@ -1086,7 +1087,7 @@ impl HTMLInputElement {
+                     // unselecting any selected text and resetting the selection direction to "none".
+                     if old_value != value {
+                         let mut text_input = self.text_input.safe_borrow_mut(cx.no_gc());
+-                        text_input.set_content(value);
++                        text_input.set_content(self.text_to_show(value));
+                         text_input.clear_selection_to_end();
+                     }
+                 }
+@@ -1125,6 +1126,18 @@ impl HTMLInputElement {
+         self.value_changed(cx, changed_by_user);
+     }
+ 
++    fn is_date(&self) -> bool {
++        matches!(*self.input_type(), InputType::Date(_))
++    }
++
++    /// navegador-win7: o que o campo mostra para um valor. Só na data é outra coisa.
++    fn text_to_show(&self, value: DOMString) -> DOMString {
++        match self.is_date() {
++            true => date_input_type::shown(&value.str()).into(),
++            false => value,
++        }
++    }
++
+     pub(crate) fn set_internal_value(&self, value: DOMString) {
+         *self.internal_value.borrow_mut() = value.traced();
+     }
+@@ -1285,6 +1298,9 @@ impl TextControlElement for HTMLInputElement {
+     }
+ 
+     fn value_text(&self) -> DOMString {
++        if self.is_date() {
++            return self.text_input.borrow().get_content();
++        }
+         self.Value()
+     }
+ 
+@@ -1293,8 +1309,15 @@ impl TextControlElement for HTMLInputElement {
+     }
+ 
+     fn handle_text_content_changed(&self, cx: &mut JSContext) {
+-        *self.internal_value.safe_borrow_mut(cx.no_gc()) =
+-            self.text_input.borrow().get_content().traced();
++        let mut value = self.text_input.borrow().get_content();
++        if self.is_date() {
++            let tidied = date_input_type::tidied(&value.str());
++            if *value.str() != *tidied {
++                self.text_input.safe_borrow_mut(cx.no_gc()).tidy_content(&tidied);
++            }
++            value = date_input_type::value_of(&tidied).into();
++        }
++        *self.internal_value.safe_borrow_mut(cx.no_gc()) = value.traced();
+         self.update_placeholder_shown_state(cx.no_gc());
+         self.upcast::<Node>()
+             .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
+@@ -2232,7 +2255,7 @@ impl HTMLInputElement {
+         self.sanitize_value(&mut value);
+         self.text_input
+             .safe_borrow_mut(cx.no_gc())
+-            .set_content(value);
++            .set_content(self.text_to_show(value));
+ 
+         let input_type = &*self.input_type();
+         if matches!(input_type, InputType::Radio(_) | InputType::Checkbox(_)) {
+@@ -2671,6 +2694,7 @@ impl VirtualMethods for HTMLInputElement {
+ 
+                         let (old_value_mode, old_idl_value) = (self.value_mode(), self.Value());
+                         let previously_selectable = self.selection_api_applies();
++                        let was_date = self.is_date();
+ 
+                         *self.input_type.safe_borrow_mut(cx.no_gc()) =
+                             InputType::new_from_atom(attr.value().as_atom());
+@@ -2723,9 +2747,19 @@ impl VirtualMethods for HTMLInputElement {
+ 
+                         // Step 6
+                         let mut text_input = self.text_input.safe_borrow_mut(cx.no_gc());
+-                        let mut value = text_input.get_content();
++                        let mut value = match was_date {
++                            true => self.internal_value().root(),
++                            false => text_input.get_content(),
++                        };
+                         self.sanitize_value(&mut value);
+-                        text_input.set_content(value);
++                        text_input.set_content(self.text_to_show(value));
++                        if self.is_date() || was_date {
++                            *self.placeholder.safe_borrow_mut(cx.no_gc()) = match self.is_date() {
++                                true => DOMString::from(date_input_type::PLACEHOLDER),
++                                false => self.Placeholder(),
++                            }
++                            .traced();
++                        }
+                         self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
+ 
+                         // Set or remove the length restrictions depending on whether they apply
+@@ -2776,7 +2810,7 @@ impl VirtualMethods for HTMLInputElement {
+                 self.sanitize_value(&mut value);
+                 self.text_input
+                     .safe_borrow_mut(cx.no_gc())
+-                    .set_content(value);
++                    .set_content(self.text_to_show(value));
+                 self.update_placeholder_shown_state(cx.no_gc());
+             },
+             local_name!("maxlength") if self.does_minmaxlength_apply() => match *attr.value() {
+@@ -2803,7 +2837,7 @@ impl VirtualMethods for HTMLInputElement {
+                 },
+                 _ => panic!("Expected an AttrValue::Int"),
+             },
+-            local_name!("placeholder") => {
++            local_name!("placeholder") if !self.is_date() => {
+                 {
+                     let mut placeholder = self.placeholder.safe_borrow_mut(cx.no_gc());
+                     placeholder.clear();
+diff --git a/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs b/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs
+index 77dea34..9b9d543 100644
+--- a/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs
++++ b/engine/servo-script/dom/html/form_controls/input_type/date_input_type.rs
+@@ -11,6 +11,50 @@ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+ 
++/// navegador-win7: a data aparece e se digita como no Brasil. Para a página, o valor continua sendo ano-mês-dia.
++pub(crate) const PLACEHOLDER: &str = "dd/mm/aaaa";
++
++/// `2027-01-02` como `02/01/2027`.
++pub(crate) fn shown(value: &str) -> String {
++    let parts: Vec<_> = value.rsplit('-').collect();
++    if parts.len() == 3 { parts.join("/") } else { String::new() }
++}
++
++/// Põe as barras no que se digita: `0201` vira `02/01`, e `2/1/` vira `02/01/`.
++pub(crate) fn tidied(typed: &str) -> String {
++    if typed.is_valid_date_string() {
++        return shown(typed); // colada
++    }
++    let mut parts = vec![String::new()];
++    for letter in typed.chars() {
++        let most = if parts.len() == 3 { 4 } else { 2 };
++        let is_full = parts.last().is_some_and(|part| part.len() == most);
++        if letter.is_ascii_digit() {
++            if is_full && parts.len() == 3 {
++                break;
++            }
++            if is_full {
++                parts.push(String::new());
++            }
++            parts.last_mut().expect("there is always one").push(letter);
++        } else if matches!(letter, '/' | '-' | '.' | ' ') && parts.len() < 3 && parts.last().is_some_and(|part| !part.is_empty()) {
++            let part = parts.last_mut().expect("there is always one");
++            if part.len() == 1 {
++                part.insert(0, '0');
++            }
++            parts.push(String::new());
++        }
++    }
++    parts.join("/")
++}
++
++/// O valor do que está escrito. Vazio se ainda não é uma data.
++pub(crate) fn value_of(shown: &str) -> String {
++    let parts: Vec<_> = shown.rsplit('/').collect();
++    let value = parts.join("-");
++    if parts.len() == 3 && parts[0].len() == 4 && value.is_valid_date_string() { value } else { String::new() }
++}
++
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+ #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+ pub(crate) struct DateInputType {
+diff --git a/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs b/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs
+index 86ccc3b..4a4c760 100644
+--- a/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs
++++ b/engine/servo-script/dom/html/form_controls/input_type/file_input_type.rs
+@@ -38,10 +38,10 @@ use crate::dom::node::{Node, NodeTraits};
+ use crate::dom::shadowroot::shadowroot::ShadowRoot;
+ use crate::dom::shadowroot::ua_shadowroot::{SpecificShadowTree, UAShadowRoot};
+ 
+-const DEFAULT_FILE_INPUT_VALUE: &str = "No file chosen";
+-const DEFAULT_FILE_INPUT_MULTIPLE_VALUE: &str = "No files chosen";
+-const SELECTOR_BUTTON_TEXT: &str = "Choose file";
+-const SELECTOR_BUTTON_MULTIPLE_TEXT: &str = "Choose files";
++const DEFAULT_FILE_INPUT_VALUE: &str = "Nenhum arquivo";
++const DEFAULT_FILE_INPUT_MULTIPLE_VALUE: &str = "Nenhum arquivo";
++const SELECTOR_BUTTON_TEXT: &str = "Escolher arquivo";
++const SELECTOR_BUTTON_MULTIPLE_TEXT: &str = "Escolher arquivos";
+ 
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+ #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+diff --git a/engine/servo-script/dom/html/form_controls/text_control.rs b/engine/servo-script/dom/html/form_controls/text_control.rs
+index 956c5b4..be4fca6 100644
+--- a/engine/servo-script/dom/html/form_controls/text_control.rs
++++ b/engine/servo-script/dom/html/form_controls/text_control.rs
+@@ -90,6 +90,8 @@ pub(crate) trait TextControlElement {
+             },
+             EditingAction::Backspace(_) => (None, InputEventType::DeleteContentBackward),
+             EditingAction::Delete | EditingAction::DeleteWordForward => (None, InputEventType::DeleteContentForward),
++            EditingAction::Undo => (None, InputEventType::HistoryUndo),
++            EditingAction::Redo => (None, InputEventType::HistoryRedo),
+             EditingAction::InsertNewline | EditingAction::InsertParagraph
+                 if self.text_input().mode() == Lines::Multiple =>
+             {
+diff --git a/engine/servo-script/dom/html/form_controls/text_input.rs b/engine/servo-script/dom/html/form_controls/text_input.rs
+index d37c2c1..65a6156 100644
+--- a/engine/servo-script/dom/html/form_controls/text_input.rs
++++ b/engine/servo-script/dom/html/form_controls/text_input.rs
+@@ -158,8 +158,24 @@ pub struct TextInput<T: ClipboardProvider> {
+     pub(crate) previous_selection_range: Range<RopeIndex>,
+     #[no_trace]
+     pub(crate) selection_for_layout: Option<RangeAny<Utf32CodeUnits>>,
++
++    /// navegador-win7: para Ctrl+Z e Ctrl+Y, o texto antes de cada mudança de quem digita, e onde estava o cursor.
++    #[no_trace]
++    #[ignore_malloc_size_of = "Small, and only while someone is typing"]
++    history: History,
+ }
+ 
++#[derive(Default)]
++struct History {
++    undo: Vec<(String, RopeIndex)>,
++    redo: Vec<(String, RopeIndex)>,
++    /// Onde a última letra digitada deixou o cursor: as seguintes se desfazem junto com ela.
++    typing: Option<RopeIndex>,
++}
++
++/// Quantas mudanças dá para desfazer.
++const MOST_STEPS: usize = 100;
++
+ /// <https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes>
+ #[derive(Clone, Copy, PartialEq)]
+ pub enum InputEventType {
+@@ -170,6 +186,8 @@ pub enum InputEventType {
+     DeleteByCut,
+     DeleteContentBackward,
+     DeleteContentForward,
++    HistoryUndo,
++    HistoryRedo,
+ }
+ 
+ impl InputEventType {
+@@ -182,6 +200,8 @@ impl InputEventType {
+             Self::DeleteByCut => "deleteByCut",
+             Self::DeleteContentBackward => "deleteContentBackward",
+             Self::DeleteContentForward => "deleteContentForward",
++            Self::HistoryUndo => "historyUndo",
++            Self::HistoryRedo => "historyRedo",
+         }
+     }
+ 
+@@ -219,7 +239,48 @@ impl<T: ClipboardProvider> TextInput<T> {
+             was_last_change_by_set_content: true,
+             previous_selection_range: Default::default(),
+             selection_for_layout: None,
++            history: Default::default(),
++        }
++    }
++
++    /// navegador-win7: guarda como está antes de mudar. Letras seguidas contam como uma mudança só, até o espaço.
++    fn remember(&mut self, insert: &str) {
++        let is_letter = insert.chars().count() == 1 && !insert.starts_with(char::is_whitespace);
++        let goes_on = is_letter && self.history.typing == Some(self.edit_point) && !self.has_uncollapsed_selection();
++        self.history.redo.clear();
++        if !goes_on {
++            self.history.undo.push((self.get_content().to_string(), self.edit_point));
++            if self.history.undo.len() > MOST_STEPS {
++                self.history.undo.remove(0);
++            }
+         }
++        self.history.typing = None;
++    }
++
++    fn undo_or_redo(&mut self, is_redo: bool) -> KeyReaction {
++        let now = (self.get_content().to_string(), self.edit_point);
++        let history = &mut self.history;
++        let (from, to, kind) = match is_redo {
++            true => (&mut history.redo, &mut history.undo, InputEventType::HistoryRedo),
++            false => (&mut history.undo, &mut history.redo, InputEventType::HistoryUndo),
++        };
++        let Some((text, edit_point)) = from.pop() else {
++            return KeyReaction::Nothing;
++        };
++        to.push(now);
++        history.typing = None;
++        self.rope = Rope::new(text);
++        self.was_last_change_by_set_content = false;
++        self.clear_selection();
++        self.edit_point = self.rope.normalize_index(edit_point);
++        KeyReaction::DispatchInput(None, kind)
++    }
++
++    /// navegador-win7: troca o texto pelo mesmo, arrumado, sem contar como outra mudança.
++    pub(crate) fn tidy_content(&mut self, content: &str) {
++        self.rope = Rope::new(content.to_owned());
++        self.clear_selection_to_end();
++        self.history.typing = self.history.typing.map(|_| self.edit_point);
+     }
+ 
+     pub fn edit_point(&self) -> RopeIndex {
+@@ -427,6 +488,8 @@ impl<T: ClipboardProvider> TextInput<T> {
+         };
+         let string_to_insert = self.mode.normalize(string_to_insert);
+ 
++        self.remember(&string_to_insert);
++        let is_typing = string_to_insert.chars().count() == 1;
+         let start = self.selection_start();
+         let end = self.selection_end();
+         let end_index_of_insertion = self.rope.replace_range(start..end, string_to_insert);
+@@ -434,6 +497,7 @@ impl<T: ClipboardProvider> TextInput<T> {
+         self.was_last_change_by_set_content = false;
+         self.clear_selection();
+         self.edit_point = end_index_of_insertion;
++        self.history.typing = is_typing.then_some(self.edit_point);
+     }
+ 
+     pub fn modify_edit_point(&mut self, amount: isize, movement: RopeMovement) {
+@@ -608,10 +672,10 @@ impl<T: ClipboardProvider> TextInput<T> {
+                     KeyReaction::Nothing
+                 }
+             },
++            EditingAction::Undo => self.undo_or_redo(false),
++            EditingAction::Redo => self.undo_or_redo(true),
+             EditingAction::SelectAll |
+             EditingAction::Clipboard(..) |
+-            EditingAction::Redo |
+-            EditingAction::Undo |
+             EditingAction::StartComposition => KeyReaction::Nothing,
+         }
+     }
+@@ -731,6 +795,7 @@ impl<T: ClipboardProvider> TextInput<T> {
+     /// Newline stripping only happens for incremental updates to the [`Rope`] as `<input>`
+     /// elements currently need to store unsanitized values while being created.
+     pub fn set_content(&mut self, content: DOMString) {
++        self.history = Default::default();
+         self.rope = Rope::new(content.str().replace("\r\n", "\n").replace("\r", "\n"));
+         self.was_last_change_by_set_content = true;
+ 
+diff --git a/engine/servo-script/dom/indexeddb/idbdatabase.rs b/engine/servo-script/dom/indexeddb/idbdatabase.rs
+index 8e3d7d3..e9474d6 100644
+--- a/engine/servo-script/dom/indexeddb/idbdatabase.rs
++++ b/engine/servo-script/dom/indexeddb/idbdatabase.rs
+@@ -245,7 +245,7 @@ impl IDBDatabase {
+     fn close_in_backend(&self) {
+         // Note: rest of the steps run in the storage backend.
+         let operation = SyncOperation::CloseDatabase(
+-            self.global().origin().immutable().clone(),
++            self.global().storage_origin(),
+             self.id,
+             self.name.to_string(),
+         );
+@@ -421,7 +421,7 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
+ 
+         self.get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.name.to_string(),
+                 store_name: name.to_string(),
+                 operation,
+@@ -471,7 +471,7 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
+         };
+         self.get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.name.to_string(),
+                 store_name: name.to_string(),
+                 operation,
+diff --git a/engine/servo-script/dom/indexeddb/idbfactory.rs b/engine/servo-script/dom/indexeddb/idbfactory.rs
+index 787cdbc..0326e76 100644
+--- a/engine/servo-script/dom/indexeddb/idbfactory.rs
++++ b/engine/servo-script/dom/indexeddb/idbfactory.rs
+@@ -428,7 +428,7 @@ impl IDBFactory {
+                     id,
+                     name,
+                     old_version,
+-                    origin: global.origin().immutable().clone(),
++                    origin: global.storage_origin(),
+                 };
+                 if global
+                     .storage_threads()
+@@ -629,7 +629,7 @@ impl IDBFactory {
+                 (key.0.clone(), ids)
+             })
+             .collect();
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
+         if global
+             .storage_threads()
+             .send(IndexedDBThreadMsg::Sync(
+diff --git a/engine/servo-script/dom/indexeddb/idbobjectstore.rs b/engine/servo-script/dom/indexeddb/idbobjectstore.rs
+index e4a687d..a5b82d2 100644
+--- a/engine/servo-script/dom/indexeddb/idbobjectstore.rs
++++ b/engine/servo-script/dom/indexeddb/idbobjectstore.rs
+@@ -662,7 +662,7 @@ impl IDBObjectStore {
+     fn send_schema_operation(&self, operation: AsyncSchemaOperation) -> bool {
+         self.get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
+@@ -732,7 +732,7 @@ impl IDBObjectStore {
+         if self
+             .get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
+@@ -1168,7 +1168,7 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
+         if self
+             .get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
+@@ -1214,7 +1214,7 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
+         if self
+             .get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
+diff --git a/engine/servo-script/dom/indexeddb/idbrequest.rs b/engine/servo-script/dom/indexeddb/idbrequest.rs
+index 6a5af6e..36eeb58 100644
+--- a/engine/servo-script/dom/indexeddb/idbrequest.rs
++++ b/engine/servo-script/dom/indexeddb/idbrequest.rs
+@@ -135,7 +135,7 @@ impl RequestListener {
+         // the request event, so the backend can reevaluate commit eligibility.
+         let send_result = global.storage_threads().send(IndexedDBThreadMsg::Sync(
+             SyncOperation::RequestHandled {
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+                 db_name: String::from(transaction.get_db_name()),
+                 txn: transaction.get_serial_number(),
+                 request_id,
+@@ -546,7 +546,7 @@ impl IDBRequest {
+             .global()
+             .storage_threads()
+             .send(IndexedDBThreadMsg::Async(
+-                global.origin().immutable().clone(),
++                global.storage_origin(),
+                 String::from(transaction.get_db_name()),
+                 String::from(source.get_name()),
+                 transaction.get_serial_number(),
+diff --git a/engine/servo-script/dom/indexeddb/idbtransaction.rs b/engine/servo-script/dom/indexeddb/idbtransaction.rs
+index 268dd41..35a8836 100644
+--- a/engine/servo-script/dom/indexeddb/idbtransaction.rs
++++ b/engine/servo-script/dom/indexeddb/idbtransaction.rs
+@@ -200,7 +200,7 @@ impl IDBTransaction {
+             .storage_threads()
+             .send(IndexedDBThreadMsg::Sync(SyncOperation::CreateTransaction {
+                 sender,
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+                 db_name: String::from(connection.get_name()),
+                 connection: connection.id(),
+                 mode: backend_mode,
+@@ -351,7 +351,7 @@ impl IDBTransaction {
+ 
+         let commit_operation = SyncOperation::Commit(
+             callback,
+-            global.origin().immutable().clone(),
++            global.storage_origin(),
+             String::from(self.db.get_name()),
+             self.serial_number,
+         );
+@@ -545,7 +545,7 @@ impl IDBTransaction {
+         .expect("Could not create callback");
+         let operation = SyncOperation::Abort(
+             callback,
+-            global.origin().immutable().clone(),
++            global.storage_origin(),
+             String::from(self.db.get_name()),
+             self.serial_number,
+         );
+@@ -558,7 +558,7 @@ impl IDBTransaction {
+         let global = self.global();
+         let _ = self.get_idb_thread().send(IndexedDBThreadMsg::Sync(
+             SyncOperation::TransactionFinished {
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+                 db_name: String::from(self.db.get_name()),
+                 txn: self.serial_number,
+             },
+@@ -605,7 +605,7 @@ impl IDBTransaction {
+                     this.global()
+                         .ensure_indexeddb_factory(cx)
+                         .clear_open_request_transaction_for_txn(&this);
+-                    let origin = this.global().origin().immutable().clone();
++                    let origin = this.global().storage_origin();
+                     let db_name = String::from(this.db.get_name());
+                     let txn = this.serial_number;
+                     let _ = this.get_idb_thread().send(IndexedDBThreadMsg::Sync(
+@@ -675,7 +675,7 @@ impl IDBTransaction {
+                     this.global()
+                         .ensure_indexeddb_factory(cx)
+                         .clear_open_request_transaction_for_txn(&this);
+-                    let origin = this.global().origin().immutable().clone();
++                    let origin = this.global().storage_origin();
+                     let db_name = String::from(this.db.get_name());
+                     let txn = this.serial_number;
+                     let _ = this.get_idb_thread().send(IndexedDBThreadMsg::Sync(
+@@ -708,7 +708,7 @@ impl IDBTransaction {
+         let (sender, receiver) =
+             channel(global.time_profiler_chan().clone()).expect("failed to create channel");
+ 
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
+         let db_name = String::from(self.db.get_name());
+         let object_store_name = object_store_name.to_string();
+ 
+diff --git a/engine/servo-script/dom/navigator/navigator.rs b/engine/servo-script/dom/navigator/navigator.rs
+index d658df4..a02f130 100644
+--- a/engine/servo-script/dom/navigator/navigator.rs
++++ b/engine/servo-script/dom/navigator/navigator.rs
+@@ -73,7 +73,8 @@ use crate::fetch::network_listener::{
+ };
+ 
+ pub(crate) fn hardware_concurrency() -> u64 {
+-    static CPUS: LazyLock<u64> = LazyLock::new(|| num_cpus::get().try_into().unwrap_or(1));
++    // navegador-win7: o número exato ajuda a reconhecer o computador.
++    static CPUS: LazyLock<u64> = LazyLock::new(|| if num_cpus::get() < 4 { 2 } else { 4 });
+ 
+     *CPUS
+ }
+diff --git a/engine/servo-script/dom/serviceworker/cache.rs b/engine/servo-script/dom/serviceworker/cache.rs
+index 380ccd3..29c3ade 100644
+--- a/engine/servo-script/dom/serviceworker/cache.rs
++++ b/engine/servo-script/dom/serviceworker/cache.rs
+@@ -214,7 +214,7 @@ impl CacheMethods<crate::DomTypeHolder> for Cache {
+             .send(CacheStorageThreadMessage::Keys {
+                 cache_name: self.name.to_string(),
+                 callback,
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+             })
+             .is_err()
+         {
+diff --git a/engine/servo-script/dom/serviceworker/cachestorage.rs b/engine/servo-script/dom/serviceworker/cachestorage.rs
+index 265fd32..5f724b7 100644
+--- a/engine/servo-script/dom/serviceworker/cachestorage.rs
++++ b/engine/servo-script/dom/serviceworker/cachestorage.rs
+@@ -201,7 +201,7 @@ impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
+ 
+         // Step 2: Run the following substeps in parallel:
+         let callback = self.get_or_setup_callback();
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
+         if global
+             .storage_threads()
+             .send(CacheStorageThreadMessage::HasCache {
+@@ -233,7 +233,7 @@ impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
+ 
+         // Step 2: Run the following substeps in parallel:
+         let callback = self.get_or_setup_callback();
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
+         if global
+             .storage_threads()
+             .send(CacheStorageThreadMessage::OpenCache {
+@@ -273,7 +273,7 @@ impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
+ 
+         // Step 3: Run the following substeps in parallel:
+         let callback = self.get_or_setup_callback();
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
+         if global
+             .storage_threads()
+             .send(CacheStorageThreadMessage::DeleteCache {
+diff --git a/engine/servo-script/dom/serviceworker/serviceworkercontainer.rs b/engine/servo-script/dom/serviceworker/serviceworkercontainer.rs
+index ae6f1b2..8274082 100644
+--- a/engine/servo-script/dom/serviceworker/serviceworkercontainer.rs
++++ b/engine/servo-script/dom/serviceworker/serviceworkercontainer.rs
+@@ -424,7 +424,7 @@ impl ServiceWorkerContainerMethods<crate::DomTypeHolder> for ServiceWorkerContai
+         // B: Step 8 - 13
+ 
+         // Step 10: Let storage key be the result of running obtain a storage key given client.
+-        let Some(storage_key) = global.obtain_storage_key() else {
++        let Some(storage_key) = global.obtain_storage_key().filter(|_| !global.is_third_party()) else {
+             promise.reject_error(
+                 realm,
+                 Error::Type(c"Failed to obtain a storage key".to_owned()),
+@@ -478,7 +478,7 @@ impl ServiceWorkerContainerMethods<crate::DomTypeHolder> for ServiceWorkerContai
+         let promise = Promise::new_in_realm(realm);
+ 
+         // Step 2: Let client storage key be the result of running obtain a storage key given client.
+-        let Some(storage_key) = global.obtain_storage_key() else {
++        let Some(storage_key) = global.obtain_storage_key().filter(|_| !global.is_third_party()) else {
+             promise.reject_error(
+                 realm,
+                 Error::Type(c"Failed to obtain a storage key".to_owned()),
+diff --git a/engine/servo-script/dom/serviceworker/serviceworkerregistration.rs b/engine/servo-script/dom/serviceworker/serviceworkerregistration.rs
+index 23d2e5f..7066f1e 100644
+--- a/engine/servo-script/dom/serviceworker/serviceworkerregistration.rs
++++ b/engine/servo-script/dom/serviceworker/serviceworkerregistration.rs
+@@ -235,7 +235,7 @@ impl ServiceWorkerRegistrationMethods<crate::DomTypeHolder> for ServiceWorkerReg
+         // and this’s relevant settings object.
+         // Step 4: Invoke Schedule Job with job.
+         // Note: done in the container.
+-        let Some(storage_key) = global.obtain_storage_key() else {
++        let Some(storage_key) = global.obtain_storage_key().filter(|_| !global.is_third_party()) else {
+             promise.reject_error(
+                 cx,
+                 Error::Type(c"Failed to obtain a storage key".to_owned()),
+diff --git a/engine/servo-script/dom/servoparser/bad_certificate.html b/engine/servo-script/dom/servoparser/bad_certificate.html
+index 4eb41e1..5c108c2 100644
+--- a/engine/servo-script/dom/servoparser/bad_certificate.html
++++ b/engine/servo-script/dom/servoparser/bad_certificate.html
+@@ -1,8 +1,8 @@
+ <!DOCTYPE html>
+-<html id="sanderling-failed">
++<html lang="pt-BR" id="sanderling-failed">
+ <head>
+ <meta charset="utf-8">
+-<title>Certificate error</title>
++<title>Erro de certificado</title>
+ <style>
+   body { max-width: 36em; margin: 12vh auto 0; padding: 0 24px; font: 16px/1.5 system-ui, sans-serif; color: #222; background: #fff; }
+   h1 { font-size: 24px; line-height: 1.3; overflow-wrap: anywhere; }
+@@ -11,11 +11,11 @@
+ </style>
+ </head>
+ <body>
+-  <h1>This may not be <span id="site">the site</span></h1>
++  <h1>Este pode não ser <span id="site">o site</span></h1>
+   <p>${reason}</p>
+-  <p id="risk">Somebody on the way could be posing as the site to get at passwords, messages or cards. Go on only if you know why this happens, as with a router or a server of your own.</p>
+-  <button id="leave">Go back</button>
+-  <button id="allow" hidden>Go on until the browser closes</button>
++  <p id="risk">Alguém no caminho pode estar se passando pelo site para pegar senhas, mensagens ou cartões. Só continue se souber por que isso acontece, como num roteador ou num sistema da rede interna.</p>
++  <button id="leave">Voltar</button>
++  <button id="allow" hidden>Continuar até fechar o navegador</button>
+   <script>
+     document.getElementById("site").textContent = location.host;
+     document.getElementById("leave").onclick = () => history.back();
+@@ -24,7 +24,7 @@
+     const secret = "${secret}";
+     if (!secret) {
+       document.getElementById("risk").textContent =
+-        "Somebody on the way could be posing as the site to get at passwords, messages or cards. The browser does not go on here.";
++        "Alguém no caminho pode estar se passando pelo site para pegar senhas, mensagens ou cartões. Aqui o navegador não continua.";
+     } else if (window === top) {
+       const allow = document.getElementById("allow");
+       allow.hidden = false;
+@@ -35,7 +35,7 @@
+         } catch {
+           allow.hidden = true;
+           document.getElementById("risk").textContent =
+-            "That did not work. Load the page again first.";
++            "Não deu certo. Recarregue a página antes.";
+         }
+       };
+     }
+diff --git a/engine/servo-script/dom/servoparser/failed.html b/engine/servo-script/dom/servoparser/failed.html
+index f316f35..6347ee3 100644
+--- a/engine/servo-script/dom/servoparser/failed.html
++++ b/engine/servo-script/dom/servoparser/failed.html
+@@ -1,60 +1,47 @@
+ <!DOCTYPE html>
+-<html id="sanderling-failed">
++<html lang="pt-BR" id="sanderling-failed">
+ <head>
+ <meta charset="utf-8">
+-<title>Error loading page</title>
++<title>A página não abriu</title>
+ <style>
+   :root { color-scheme: light dark; }
+   body { max-width: 34em; margin: 14vh auto 0; padding: 0 24px 48px; font: 15px/1.6 system-ui, sans-serif; color: #1d1f25; background: #fafafc; }
+-  svg { display: block; width: 84px; height: 70px; margin-bottom: 20px; }
+   h1 { font-size: 24px; font-weight: 600; line-height: 1.3; margin: 0 0 12px; overflow-wrap: anywhere; }
+   ul { margin: 0; padding-left: 20px; }
+   button { font: inherit; padding: 8px 18px; margin: 24px 8px 0 0; border: 0; border-radius: 8px; color: #1d1f25; background: #e4e6eb; }
+   button:hover { background: #d8dbe2; }
+-  #again { color: #fff; background: #c8461c; }
+-  #again:hover { background: #b23c16; }
++  #again { color: #fff; background: #1f6feb; }
++  #again:hover { background: #1a5fd0; }
+   #plain, #reason { margin: 24px 0 0; color: #6b707b; font-size: 13px; overflow-wrap: anywhere; }
+-  .legs { fill: none; stroke: #0c2a30; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+-  .ink { fill: #0c2a30; }
+   @media (prefers-color-scheme: dark) {
+     body { color: #e9eaee; background: #2a2c33; }
+     button { color: #e9eaee; background: #41444e; }
+     button:hover { background: #4c505b; }
+     #plain, #reason { color: #9a9ea9; }
+-    .legs { stroke: #9a9ea9; }
+-    .ink { fill: #9a9ea9; }
+   }
+ </style>
+ </head>
+ <body>
+-  <svg viewBox="0 0 210 176" aria-hidden="true">
+-    <path class="legs" d="M84 122L64 140L38 141M110 124L130 140L121 166L133 168"/>
+-    <path fill="#dfe8e5" d="M14 90C42 73 72 56 104 52C113 32 131 22 149 24C166 26 175 38 173 53C176 92 154 127 112 128C74 129 38 114 14 90Z"/>
+-    <path fill="#c8552b" d="M14 90C42 73 72 56 104 52C113 32 131 22 149 24C160 25 169 32 172 43C164 49 154 59 146 70C128 92 96 104 62 99C44 97 28 94 14 90Z"/>
+-    <path fill="#a4401d" d="M104 52C100 72 80 90 40 96L62 99C96 104 128 92 146 70C136 60 122 53 104 52Z"/>
+-    <path class="ink" d="M4 88C34 90 62 88 92 78C82 98 54 106 34 99ZM172 41L203 51.5Q188 54 173 52.5Z"/>
+-    <circle cx="153" cy="42" r="5" fill="#0c2a30"/><circle cx="154.8" cy="40.3" r="1.6" fill="#fff"/>
+-  </svg>
+-  <h1 id="heading">This page did not load</h1>
++  <h1 id="heading">Esta página não abriu</h1>
+   <ul id="hints" hidden>
+-    <li>Check that the address is spelled correctly.</li>
+-    <li>Check that this computer is connected to the internet.</li>
+-    <li>If other sites open, this one may be down. Try again later.</li>
++    <li>Veja se o endereço está escrito certo.</li>
++    <li>Veja se este computador está na internet.</li>
++    <li>Se outros sites abrem, este pode estar fora do ar. Tente mais tarde.</li>
+   </ul>
+-  <button id="again">Try again</button>
+-  <button id="open" hidden>Open without encryption</button>
+-  <p id="plain" hidden>Some old sites only open without encryption. Others on the network could then read and change what the site shows, and what you type there.</p>
++  <button id="again">Tentar de novo</button>
++  <button id="open" hidden>Abrir sem criptografia</button>
++  <p id="plain" hidden>Alguns sites antigos só abrem sem criptografia. Quem está na mesma rede pode então ler e mudar o que o site mostra e o que você digita.</p>
+   <p id="reason">${reason}</p>
+   <script>
+     const find = (id) => document.getElementById(id);
+     find("again").onclick = () => location.reload();
+     if (${connection}) {
+       if (location.host) {
+-        find("heading").textContent = `Could not reach ${location.host}`;
++        find("heading").textContent = `Não consegui chegar a ${location.host}`;
+       }
+       find("hints").hidden = false;
+       // What the engine says about it means nothing to most people, but helps in a report.
+-      find("reason").textContent = `Details: ${find("reason").textContent}`;
++      find("reason").textContent = `Detalhes: ${find("reason").textContent}`;
+       if (window === top && location.protocol === "https:" && !location.port) {
+         find("plain").hidden = false;
+         find("open").hidden = false;
+diff --git a/engine/servo-script/dom/storage/storage.rs b/engine/servo-script/dom/storage/storage.rs
+index 4cd8b5a..20acbe7 100644
+--- a/engine/servo-script/dom/storage/storage.rs
++++ b/engine/servo-script/dom/storage/storage.rs
+@@ -56,7 +56,7 @@ impl Storage {
+     }
+ 
+     fn get_immutable_origin(&self) -> ImmutableOrigin {
+-        self.global().origin().immutable().clone()
++        self.global().storage_origin()
+     }
+ 
+     /// Sanderling: see [`known_storage`].
+diff --git a/engine/servo-script/dom/storage/storagemanager.rs b/engine/servo-script/dom/storage/storagemanager.rs
+index ed1cedf..7865d2e 100644
+--- a/engine/servo-script/dom/storage/storagemanager.rs
++++ b/engine/servo-script/dom/storage/storagemanager.rs
+@@ -153,7 +153,7 @@ impl StorageManagerMethods<crate::DomTypeHolder> for StorageManager {
+ 
+         if global
+             .storage_threads()
+-            .persisted(global.origin().immutable().clone(), callback.clone())
++            .persisted(global.storage_origin(), callback.clone())
+             .is_err() &&
+             let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
+         {
+@@ -206,7 +206,7 @@ impl StorageManagerMethods<crate::DomTypeHolder> for StorageManager {
+         if global
+             .storage_threads()
+             .persist(
+-                global.origin().immutable().clone(),
++                global.storage_origin(),
+                 permission == PermissionState::Granted,
+                 callback.clone(),
+             )
+@@ -257,7 +257,7 @@ impl StorageManagerMethods<crate::DomTypeHolder> for StorageManager {
+ 
+         if global
+             .storage_threads()
+-            .estimate(global.origin().immutable().clone(), callback.clone())
++            .estimate(global.storage_origin(), callback.clone())
+             .is_err() &&
+             let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
+         {
+diff --git a/engine/servo-script/dom/window/window.rs b/engine/servo-script/dom/window/window.rs
+index 72f1b35..bf4b96a 100644
+--- a/engine/servo-script/dom/window/window.rs
++++ b/engine/servo-script/dom/window/window.rs
+@@ -450,6 +450,12 @@ pub(crate) struct Window {
+     #[no_trace]
+     pending_image_callbacks: DomRefCell<FxHashMap<PendingImageId, Vec<PendingImageCallback>>>,
+ 
++    /// navegador-win7: os contextos de áudio desta página, para fechar com ela. O que toca neles segura a página por
++    /// uma `Trusted`, e um contexto que nunca começou não termina sozinho.
++    #[no_trace]
++    #[ignore_malloc_size_of = "weak"]
++    audio_contexts: DomRefCell<Vec<std::sync::Weak<std::sync::Mutex<servo_media::audio::context::AudioContext>>>>,
++
+     /// All of the elements that have an outstanding image request that was
+     /// initiated by layout during a reflow. They are stored in the [`ScriptThread`]
+     /// to ensure that the element can be marked dirty when the image data becomes
+@@ -1861,7 +1867,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
+         // Step 2. Let map be the result of running obtain a session storage bottle map
+         // with this's relevant settings object and "sessionStorage".
+         // Step 3. If map is failure, then throw a "SecurityError" DOMException.
+-        if !self.origin().is_tuple() {
++        if !self.upcast::<GlobalScope>().storage_origin().is_tuple() {
+             return Err(Error::Security(Some(
+                 "Cannot access sessionStorage from opaque origin.".to_string(),
+             )));
+@@ -1888,7 +1894,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
+         // Step 2. Let map be the result of running obtain a local storage bottle map
+         // with this's relevant settings object and "localStorage".
+         // Step 3. If map is failure, then throw a "SecurityError" DOMException.
+-        if !self.origin().is_tuple() {
++        if !self.upcast::<GlobalScope>().storage_origin().is_tuple() {
+             return Err(Error::Security(Some(
+                 "Cannot access localStorage from opaque origin.".to_string(),
+             )));
+@@ -2877,6 +2883,20 @@ impl Window {
+         // Callbacks may contain `Trusted` references, which are rooted and would
+         // prevent the window from being GCed.
+         self.pending_image_callbacks.borrow_mut().clear();
++        for context in self.audio_contexts.borrow_mut().drain(..) {
++            if let Some(context) = context.upgrade() {
++                let _ = context.lock().unwrap().close();
++            }
++        }
++    }
++
++    pub(crate) fn close_with_page(
++        &self,
++        context: &Arc<std::sync::Mutex<servo_media::audio::context::AudioContext>>,
++    ) {
++        let mut contexts = self.audio_contexts.borrow_mut();
++        contexts.retain(|context| context.strong_count() > 0);
++        contexts.push(Arc::downgrade(context));
+     }
+ 
+     /// <https://drafts.csswg.org/cssom-view/#dom-window-scroll>
+@@ -4818,6 +4838,7 @@ impl Window {
+             #[cfg(feature = "webxr")]
+             webxr_registry,
+             pending_image_callbacks: Default::default(),
++            audio_contexts: Default::default(),
+             pending_layout_images: Default::default(),
+             pending_images_for_rasterization: Default::default(),
+             unminified_css_dir: DomRefCell::new(if unminify_css {
+diff --git a/engine/servo-script/event_loop/script_thread.rs b/engine/servo-script/event_loop/script_thread.rs
+index 3033b77..101aa1c 100644
+--- a/engine/servo-script/event_loop/script_thread.rs
++++ b/engine/servo-script/event_loop/script_thread.rs
+@@ -531,6 +531,9 @@ pub struct ScriptThread {
+     /// Added for Sanderling: how many pages and frames were closed since the last garbage collection
+     /// by [`Self::keep_memory_low`].
+     closed_pages: Cell<usize>,
++
++    /// navegador-win7: desde quando há uma página que ainda não terminou de carregar.
++    loading_since: Cell<Option<Instant>>,
+     /// Added for Sanderling: whether many pages had gone away before the last collection. What was
+     /// still on its way then can have kept some of them.
+     has_to_look_again: Cell<bool>,
+@@ -1295,6 +1298,7 @@ impl ScriptThread {
+                     last_memory_check: Default::default(),
+                     memory_after_collection: Cell::new(usize::MAX),
+                     closed_pages: Default::default(),
++                    loading_since: Default::default(),
+                     has_to_look_again: Default::default(),
+                     next_collection: Default::default(),
+                     next_idle_collection: Default::default(),
+@@ -1428,6 +1432,18 @@ impl ScriptThread {
+     }
+ 
+     fn is_loading_a_page(&self) -> bool {
++        // navegador-win7: uma página à espera de algo que nunca chega ficaria para sempre sem limpeza.
++        const LONGEST: Duration = Duration::from_secs(20);
++        if !self.has_unfinished_page() {
++            self.loading_since.set(None);
++            return false;
++        }
++        let since = self.loading_since.get().unwrap_or_else(Instant::now);
++        self.loading_since.set(Some(since));
++        since.elapsed() < LONGEST
++    }
++
++    fn has_unfinished_page(&self) -> bool {
+         self.incomplete_loads
+             .borrow()
+             .iter()
+@@ -1492,10 +1508,8 @@ impl ScriptThread {
+     /// Tidies up when the time that was set for it has come, and sets one when scripts have made
+     /// much since the last time: extensions can work for seconds after their page has loaded.
+     fn tidy_up_after_load(&self, cx: &mut JSContext) {
+-        const MUCH: u32 = 16 << 20;
+         const BUSY: u32 = 2 << 20;
+         const MOST_PUT_OFF: u8 = 8;
+-        const LITTLE: u32 = 128 << 10;
+         const SOON: Duration = Duration::from_secs(1);
+         const LATER: Duration = Duration::from_secs(3);
+ 
+@@ -1505,7 +1519,9 @@ impl ScriptThread {
+             return;
+         }
+         if !self.needs_tidy_up.swap(false, Ordering::Relaxed) {
+-            if heap > self.tidied_heap.get().saturating_add(MUCH) &&
++            // A small heap is quick to look at, and `next_collection` limits how often.
++            let much = (self.tidied_heap.get() / 8).clamp(4 << 20, 12 << 20);
++            if heap > self.tidied_heap.get().saturating_add(much) &&
+                 !self.would_collecting_stop_a_game()
+             {
+                 self.schedule_tidy_up(heap, SOON);
+@@ -1529,6 +1545,7 @@ impl ScriptThread {
+         let is_second_look = self.is_second_look.take();
+         if self.would_collecting_stop_a_game() &&
+             !self.is_settling.get() &&
++            !is_second_look &&
+             !self.has_to_look_again.get() &&
+             self.closed_pages.get() < MAX_CLOSED_PAGES
+         {
+@@ -1546,14 +1563,6 @@ impl ScriptThread {
+             self.is_second_look.set(is_second_look);
+             return;
+         }
+-        if is_second_look &&
+-            self.closed_pages.get() == 0 &&
+-            !self.has_to_look_again.get() &&
+-            heap.abs_diff(self.tidied_heap.get()) <= LITTLE
+-        {
+-            // Scripts have hardly run since the last time, and no frame has gone away.
+-            return;
+-        }
+         let is_busy = heap > self.heap_at_timer.get().saturating_add(BUSY);
+         if is_busy && self.times_put_off.get() < MOST_PUT_OFF {
+             self.times_put_off.set(self.times_put_off.get() + 1);
+@@ -1565,6 +1574,8 @@ impl ScriptThread {
+         if !is_second_look {
+             // Scripts can have been in the middle of something, and let go of what they held then
+             // without making much that is new. An extension that unpacks its lists does this.
++            // The first look also keeps the code of all functions that ran often while the page
++            // loaded, 12 MB for 10 MB of scripts: it goes now, though the heap has not changed.
+             self.schedule_tidy_up(u32::MAX, LATER);
+             self.is_second_look.set(true);
+         }
+@@ -1576,12 +1587,13 @@ impl ScriptThread {
+     /// this looks at the memory of the whole process, and collects garbage when it has grown much.
+     fn keep_memory_low(&self, cx: &mut JSContext) {
+         const CHECK_AFTER: Duration = Duration::from_secs(1);
+-        const MIN_GROWTH: usize = 64 * 1024 * 1024;
+-        const MAX_GROWTH: usize = 128 * 1024 * 1024;
+-        const GROWTH_WHILE_LOADING: usize = 256 * 1024 * 1024;
++        // navegador-win7: o quanto de lixo se junta. `next_collection` já limita a coleta a um cinquenta avos do tempo.
++        const MIN_GROWTH: usize = 24 * 1024 * 1024;
++        const MAX_GROWTH: usize = 48 * 1024 * 1024;
++        const GROWTH_WHILE_LOADING: usize = 96 * 1024 * 1024;
+         /// A collection takes up to a quarter of a second, which can be seen while a page animates.
+-        const MAX_GROWTH_WHILE_ANIMATING: usize = 512 * 1024 * 1024;
+-        const GROWTH_IN_A_GAME: usize = 512 * 1024 * 1024;
++        const MAX_GROWTH_WHILE_ANIMATING: usize = 48 * 1024 * 1024;
++        const GROWTH_IN_A_GAME: usize = 64 * 1024 * 1024;
+ 
+         let now = Instant::now();
+         if self
+@@ -1619,7 +1631,7 @@ impl ScriptThread {
+             GROWTH_WHILE_LOADING
+         } else if self.would_collecting_stop_a_game() {
+             // The engine itself collects in time what scripts make for each frame.
+-            (lowest / 2).max(GROWTH_IN_A_GAME)
++            (lowest / 4).max(GROWTH_IN_A_GAME)
+         } else if is_animating {
+             (lowest / 6).clamp(MIN_GROWTH, MAX_GROWTH_WHILE_ANIMATING)
+         } else {
+@@ -1735,7 +1747,7 @@ impl ScriptThread {
+         /// On slow computers, the frames that go away meanwhile would keep their memory for
+         /// minutes otherwise.
+         const LONGEST_WAIT: Duration = Duration::from_secs(15);
+-        const LONGEST_WAIT_WHILE_ANIMATING: Duration = Duration::from_secs(45);
++        const LONGEST_WAIT_WHILE_ANIMATING: Duration = Duration::from_secs(20);
+ 
+         if let Some((page, document)) = self.documents.borrow().iter().next() {
+             let browser = &self.senders.pipeline_to_constellation_sender;
+@@ -1755,7 +1767,7 @@ impl ScriptThread {
+             .set(self.closed_pages.replace(0) >= MAX_CLOSED_PAGES);
+         // Spend about a fiftieth of the time on this, and less while it can be seen.
+         let (share, longest) = if is_animating {
+-            (150, LONGEST_WAIT_WHILE_ANIMATING)
++            (100, LONGEST_WAIT_WHILE_ANIMATING)
+         } else {
+             (50, LONGEST_WAIT)
+         };
+@@ -4374,6 +4386,11 @@ impl ScriptThread {
+         // Added for Sanderling: nobody waits for the rest of the page any more.
+         Self::abort_page_fetch(pipeline_id);
+         if let Some(document) = document {
++            // navegador-win7: uma página inteira que saiu é quase toda lixo, e a que ficou pode não fazer mais nada que
++            // chame a coleta. Se a nova ainda carrega, o fim da carga marca outra.
++            if document.window().is_top_level() {
++                self.schedule_tidy_up(u32::MAX, Duration::from_secs(1));
++            }
+             // We should never have a pipeline that's still an incomplete load, but also has a Document.
+             debug_assert!(
+                 !self
+diff --git a/engine/servo/Cargo.toml b/engine/servo/Cargo.toml
+index f37100c..630e54e 100644
+--- a/engine/servo/Cargo.toml
++++ b/engine/servo/Cargo.toml
+@@ -499,7 +499,7 @@ version = "0.2.1"
+ [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies.sanderling-sandbox]
+ path = "../../sandbox"
+ 
+-[target.'cfg(target_os = "linux")'.dependencies.servo-allocator]
++[dependencies.servo-allocator]
+ version = "=0.9.0"
+ 
+ [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies.futures]
+diff --git a/engine/servo/network_manager.rs b/engine/servo/network_manager.rs
+index a1455e2..35a006e 100644
+--- a/engine/servo/network_manager.rs
++++ b/engine/servo/network_manager.rs
+@@ -208,7 +208,7 @@ impl FileStream {
+         loop {
+             let wait = until.saturating_duration_since(Instant::now());
+             let message = self.messages.recv_timeout(wait);
+-            match message.map_err(|_| FileProblem::Network("The server does not answer".into()))? {
++            match message.map_err(|_| FileProblem::Network("O servidor não responde".into()))? {
+                 FetchResponseMsg::ProcessResponse(_, Ok(response)) => {
+                     let metadata = Metadata::from(response);
+                     if !metadata.status.is_success() {
+@@ -236,7 +236,7 @@ impl FileStream {
+                     return Err(FileProblem::Network(format!("{error:?}")));
+                 },
+                 FetchResponseMsg::ProcessResponseEOF(..) => {
+-                    return Err(FileProblem::Network("There was no answer".into()));
++                    return Err(FileProblem::Network("Não houve resposta".into()));
+                 },
+                 _ => {},
+             }
+@@ -259,7 +259,7 @@ impl FileStream {
+                     let result = match result {
+                         Err(error) => Err(FileProblem::Network(format!("{error:?}"))),
+                         Ok(()) if self.left.is_some_and(|left| left > 0) => {
+-                            Err(FileProblem::Network("The connection broke off".into()))
++                            Err(FileProblem::Network("A conexão caiu".into()))
+                         },
+                         Ok(()) => Ok(()),
+                     };
+@@ -268,7 +268,7 @@ impl FileStream {
+                 Ok(_) => {},
+                 Err(RecvTimeoutError::Timeout) => return FilePart::Nothing,
+                 Err(RecvTimeoutError::Disconnected) => {
+-                    let problem = FileProblem::Network("The connection broke off".into());
++                    let problem = FileProblem::Network("A conexão caiu".into());
+                     return FilePart::End(Err(problem));
+                 },
+             }
+diff --git a/engine/servo/servo.rs b/engine/servo/servo.rs
+index ac2d374..cf0bbbc 100644
+--- a/engine/servo/servo.rs
++++ b/engine/servo/servo.rs
+@@ -1731,6 +1731,7 @@ pub fn run_content_process(token: String, last_error: fn() -> Option<String>) {
+     }
+ 
+     let _js_engine_setup = script::init();
++    servo_allocator::give_back_while_resting();
+ 
+     match unprivileged_content {
+         UnprivilegedContent::ScriptEventLoop(new_event_loop_info) => {

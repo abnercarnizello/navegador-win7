@@ -1,0 +1,22 @@
+NAVEGADOR (WINDOWS 10 E 11 DE 64 BITS), VERSÃO DE TESTE
+
+USAR
+Extraia a pasta inteira onde quiser, até num pen drive, e abra navegador.exe. Nada é instalado. O Windows pode avisar que não conhece o programa, porque ele não é assinado.
+
+SEUS DADOS
+Ficam na pasta dados, ao lado do programa. Apague essa pasta para eles irem para a pasta do seu usuário no Windows. O navegador não manda para ninguém que você o usa.
+
+PRIVACIDADE
+Anúncios e rastreadores vêm bloqueados. O escudo, no alto à direita, libera um site que não funcione assim. O resto fica em Configurações, Privacidade e segurança: cookies, HTTPS, DNS cifrado (1.1.1.1), WARP e apagar tudo ao fechar.
+As listas de bloqueio são buscadas em easylist.to a cada quatro dias.
+
+DIAGNÓSTICO
+Com o arquivo diagnostico.html ao lado do navegador.exe, Configurações, Desempenho ganha o botão que o abre por dentro (navegador://diagnostico). Só ali a página lê a memória, o processador e o vídeo deste PC; site nenhum a alcança. Ela não diz que páginas estão abertas.
+
+LIMITES
+Ninguém de fora conferiu a segurança; quem faz o Sanderling diz para não usar em banco, com senhas ou com nada particular. As páginas ficam presas num espaço próprio, mas a rede, o desenho e o vídeo não.
+Não há atualização automática, aviso de site falso, gerenciador de senhas, câmera, microfone nem chamada de vídeo. Alguns sites ficam com defeito ou não abrem.
+Use uma pasta para cada usuário do Windows: quem puder escrever nela pode trocar o programa.
+Se um sistema interno não abrir, troque o DNS para o do sistema.
+
+Código e licenças: LICENCAS.txt. Feito sobre o Sanderling e o Servo, mas não é deles: não peça ajuda a eles.

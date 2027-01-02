@@ -1,0 +1,71 @@
+diff --git a/engine/servo-allocator/lib.rs b/engine/servo-allocator/lib.rs
+index d2311be..5b21eb3 100644
+--- a/engine/servo-allocator/lib.rs
++++ b/engine/servo-allocator/lib.rs
+@@ -254,6 +254,8 @@ mod platform {
+         }
+     }
+ 
++    pub use sanderling_memory::{give_back_while_resting, rest};
++
+     /// Sanderling: gives freed memory back to the system, also that of threads which have ended.
+     /// Takes some milliseconds, so call it only after a page has loaded or something
+     /// large has closed. It does not reach memory that other running threads allocated.
+diff --git a/memory/src/lib.rs b/memory/src/lib.rs
+index ce1e5d4..b598fc1 100644
+--- a/memory/src/lib.rs
++++ b/memory/src/lib.rs
+@@ -88,7 +88,8 @@ unsafe fn reallocate(block: *mut u8, old: usize, new: usize, align: usize) -> *m
+         if padded > sizes::LARGEST && unsafe { page.resize_large(padded) } {
+             return block;
+         }
+-    } else if padded <= size && padded >= size / 2 {
++    } else if padded <= size && (new >= old || sizes::size(sizes::class(padded)) == size) {
++        // Whoever asks for less wants the rest back.
+         return block;
+     }
+     let to = allocate(new, align);
+@@ -163,6 +164,26 @@ pub fn collect() {
+     heap::collect();
+ }
+ 
++/// navegador-win7: what this thread keeps ready goes where others can take it, or the system. For a thread that is about to sleep.
++pub fn rest() {
++    heap::mine().collect();
++}
++
++/// navegador-win7: starts a thread, once, that gives freed memory back when the program rests. Otherwise up to 32 MB stay until something else is freed.
++pub fn give_back_while_resting() {
++    static ONCE: std::sync::Once = std::sync::Once::new();
++    ONCE.call_once(|| {
++        let work = || {
++            loop {
++                std::thread::sleep(std::time::Duration::from_secs(3));
++                spare::collect_old();
++            }
++        };
++        // Without the thread it stays as it was.
++        let _ = std::thread::Builder::new().name("Faxina".into()).stack_size(64 << 10).spawn(work);
++    });
++}
++
+ /// `malloc`, for libraries that ask for one.
+ pub extern "C" fn malloc(size: usize) -> *mut std::ffi::c_void {
+     if size > isize::MAX as usize {
+diff --git a/memory/src/spare.rs b/memory/src/spare.rs
+index 8c8cb36..744bbc5 100644
+--- a/memory/src/spare.rs
++++ b/memory/src/spare.rs
+@@ -160,6 +160,12 @@ pub unsafe fn keep(page: &Page) {
+     release(old);
+ }
+ 
++/// navegador-win7: gives back those that have been here for too long.
++pub fn collect_old() {
++    let old = SPARE.lock().shrink(MOST, system::now());
++    release(old);
++}
++
+ /// Gives all of them back.
+ pub fn collect() {
+     let old = SPARE.lock().shrink(0, 0);

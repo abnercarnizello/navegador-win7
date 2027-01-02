@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>mae</title>
+<!-- Abre uma janela com o clique, que se fecha sozinha; depois disso a mãe tem de ficar verde na tela, e não só no título. -->
+<body style="background:#f00"><script>
+if (opener) { document.body.style.background = "#00f"; setTimeout(() => close(), 3000); }
+else onclick = () => {
+  onclick = null;
+  const filha = open("janela.html", "_blank", "width=400,height=300");
+  const vez = setInterval(() => { if (filha.closed) { clearInterval(vez); document.body.style.background = "#0f0"; document.title = "mae verde"; } }, 200);
+};
+</script>

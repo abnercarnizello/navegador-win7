@@ -1,0 +1,976 @@
+diff --git a/engine/stylo/invalidation/element/invalidation_map.rs b/engine/stylo/invalidation/element/invalidation_map.rs
+index c2c1ea5..598a15a 100644
+--- a/engine/stylo/invalidation/element/invalidation_map.rs
++++ b/engine/stylo/invalidation/element/invalidation_map.rs
+@@ -12,7 +12,7 @@ use crate::selector_map::{
+ };
+ use crate::selector_parser::{NonTSPseudoClass, SelectorImpl};
+ use crate::values::AtomIdent;
+-use crate::{Atom, LocalName, Namespace, ShrinkIfNeeded};
++use crate::{Atom, LocalName, Namespace, ShrinkIfNeeded, shrink_with_lists};
+ use dom::{DocumentState, ElementState};
+ use selectors::attr::NamespaceConstraint;
+ use selectors::parser::{
+@@ -49,7 +49,7 @@ pub struct Dependency {
+     pub selector: Selector<SelectorImpl>,
+ 
+     /// The offset into the selector that we should match on.
+-    pub selector_offset: usize,
++    offset: u32,
+ 
+     /// The next dependency for a selector chain. For example, consider
+     /// the following:
+@@ -78,7 +78,7 @@ pub struct Dependency {
+ 
+ impl SelectorMapEntry for Dependency {
+     fn selector(&self) -> SelectorIter<'_, SelectorImpl> {
+-        self.selector.iter_from(self.selector_offset)
++        self.selector.iter_from(self.selector_offset())
+     }
+ }
+ 
+@@ -191,11 +191,17 @@ impl Dependency {
+     ) -> Self {
+         Self {
+             selector,
+-            selector_offset,
++            offset: selector_offset as u32,
+             next,
+             kind,
+         }
+     }
++
++    /// The offset into the selector that we should match on.
++    #[inline]
++    pub fn selector_offset(&self) -> usize {
++        self.offset as usize
++    }
+     /// Creates a dummy dependency to invalidate the whole selector.
+     ///
+     /// This is necessary because document state invalidation wants to
+@@ -206,7 +212,7 @@ impl Dependency {
+     /// selector, so calling combinator() on such a dependency will panic.
+     pub fn for_full_selector_invalidation(selector: Selector<SelectorImpl>) -> Self {
+         Self {
+-            selector_offset: selector.len() + 1,
++            offset: selector.len() as u32 + 1,
+             selector,
+             next: None,
+             kind: DependencyInvalidationKind::FullSelector,
+@@ -242,12 +248,12 @@ impl Dependency {
+     /// two elements connected through next sibling, e.g. `.foo:has(> .a + .b)`
+     /// where an element gets inserted between `.a` and `.b`.
+     pub fn right_combinator_is_next_sibling(&self) -> bool {
+-        if self.selector_offset == 0 {
++        if self.offset == 0 {
+             return false;
+         }
+         matches!(
+             self.selector
+-                .combinator_at_match_order(self.selector_offset - 1),
++                .combinator_at_match_order(self.selector_offset() - 1),
+             Combinator::NextSibling
+         )
+     }
+@@ -429,7 +435,8 @@ impl AdditionalRelativeSelectorInvalidationMap {
+     /// Shrink the capacity of hash maps if needed.
+     pub fn shrink_if_needed(&mut self) {
+         self.ts_state_to_selector.shrink_if_needed();
+-        self.type_to_selector.shrink_if_needed();
++        shrink_with_lists(&mut self.type_to_selector);
++        self.any_to_selector.shrink_if_needed();
+     }
+ }
+ 
+@@ -486,11 +493,11 @@ impl InvalidationMap {
+ 
+     /// Shrink the capacity of hash maps if needed.
+     pub fn shrink_if_needed(&mut self) {
+-        self.class_to_selector.shrink_if_needed();
+-        self.id_to_selector.shrink_if_needed();
++        self.class_to_selector.shrink_with_lists();
++        self.id_to_selector.shrink_with_lists();
+         self.state_affecting_selectors.shrink_if_needed();
+-        self.other_attribute_affecting_selectors.shrink_if_needed();
+-        self.custom_state_affecting_selectors.shrink_if_needed();
++        shrink_with_lists(&mut self.other_attribute_affecting_selectors);
++        shrink_with_lists(&mut self.custom_state_affecting_selectors);
+     }
+ }
+ 
+@@ -822,7 +829,7 @@ fn next_dependency(
+ 
+         let dependency = Dependency {
+             selector: selector.clone(),
+-            selector_offset,
++            offset: selector_offset as u32,
+             next: dependencies_from(
+                 previous,
+                 next_outer_dependency,
+@@ -874,7 +881,7 @@ impl<'a, 'b, 'c> Collector for SelectorDependencyCollector<'a, 'b, 'c> {
+ 
+         Dependency {
+             selector: self.selector.clone(),
+-            selector_offset: offset,
++            offset: offset as u32,
+             next,
+             kind: get_non_relative_invalidation_kind(
+                 self.selector,
+@@ -1397,7 +1404,7 @@ impl<'a, 'b> Collector for RelativeSelectorDependencyCollector<'a, 'b> {
+ 
+         Dependency {
+             selector: self.selector.selector.clone(),
+-            selector_offset: self.compound_state.offset,
++            offset: self.compound_state.offset as u32,
+             kind: DependencyInvalidationKind::Relative(
+                 match self.combinator_count.get_match_hint() {
+                     RelativeSelectorMatchHint::InChild => {
+diff --git a/engine/stylo/invalidation/element/invalidator.rs b/engine/stylo/invalidation/element/invalidator.rs
+index 3189b4e..59cc45d 100644
+--- a/engine/stylo/invalidation/element/invalidator.rs
++++ b/engine/stylo/invalidation/element/invalidator.rs
+@@ -306,7 +306,7 @@ impl<'a> Invalidation<'a> {
+         scope: Option<OpaqueElement>,
+     ) -> Self {
+         debug_assert!(
+-            dependency.selector_offset == dependency.selector.len() + 1
++            dependency.selector_offset() == dependency.selector.len() + 1
+                 || dependency.invalidation_kind()
+                     != DependencyInvalidationKind::Normal(
+                         NormalDependencyInvalidationKind::Element
+@@ -318,7 +318,7 @@ impl<'a> Invalidation<'a> {
+             host,
+             scope,
+             // + 1 to go past the combinator.
+-            offset: dependency.selector.len() + 1 - dependency.selector_offset,
++            offset: dependency.selector.len() + 1 - dependency.selector_offset(),
+             matched_by_any_previous: false,
+             always_effective_for_next_descendant: false,
+         }
+@@ -361,7 +361,7 @@ impl<'a> Invalidation<'a> {
+         host: Option<OpaqueElement>,
+         scope: Option<OpaqueElement>,
+     ) -> Self {
+-        if dependency.selector.is_rightmost(dependency.selector_offset) {
++        if dependency.selector.is_rightmost(dependency.selector_offset()) {
+             return Self::new_subject_invalidation(dependency, host, scope);
+         }
+ 
+@@ -370,7 +370,7 @@ impl<'a> Invalidation<'a> {
+             host,
+             scope,
+             // + 1 to go past the combinator.
+-            offset: dependency.selector.len() + 1 - dependency.selector_offset,
++            offset: dependency.selector.len() + 1 - dependency.selector_offset(),
+             matched_by_any_previous: false,
+             always_effective_for_next_descendant: true,
+         }
+@@ -380,7 +380,7 @@ impl<'a> Invalidation<'a> {
+     /// Useful for determining whether this invalidation should be pushed to
+     /// sibling or descendant invalidations.
+     pub fn combinator_to_right(&self) -> Combinator {
+-        debug_assert_ne!(self.dependency.selector_offset, 0);
++        debug_assert_ne!(self.dependency.selector_offset(), 0);
+         self.dependency
+             .selector
+             .combinator_at_match_order(self.dependency.selector.len() - self.offset)
+@@ -1195,7 +1195,7 @@ where
+                 ) || (matches!(invalidation_kind, DependencyInvalidationKind::Scope(_))
+                     && cur_dependency
+                         .selector
+-                        .is_rightmost(cur_dependency.selector_offset))
++                        .is_rightmost(cur_dependency.selector_offset()))
+                 {
+                     // Add to dependency stack to process its next dependencies.
+                     to_process.push(cur_dependency);
+@@ -1439,7 +1439,7 @@ pub fn note_scope_dependency_force_at_subject<'selectors>(
+     let mut invalidations: Vec<Invalidation> = Vec::new();
+     if let Some(next) = dependency.next.as_ref() {
+         for dep in next.slice() {
+-            if dep.selector.is_rightmost(dep.selector_offset) && !traversed_non_subject {
++            if dep.selector.is_rightmost(dep.selector_offset()) && !traversed_non_subject {
+                 continue;
+             }
+ 
+diff --git a/engine/stylo/invalidation/element/relative_selector.rs b/engine/stylo/invalidation/element/relative_selector.rs
+index fab80df..f8ef3b2 100644
+--- a/engine/stylo/invalidation/element/relative_selector.rs
++++ b/engine/stylo/invalidation/element/relative_selector.rs
+@@ -121,7 +121,7 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+         };
+         {
+             // Run through the affected compund.
+-            let iter = dependency.selector.iter_from(dependency.selector_offset);
++            let iter = dependency.selector.iter_from(dependency.selector_offset());
+             for c in iter {
+                 if c.has_indexed_selector_in_subject() {
+                     // We do not calculate indices during invalidation as they're wasteful - as a side effect,
+@@ -133,11 +133,11 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+                 }
+             }
+         }
+-        let dependency_is_rightmost = dependency.selector_offset == 0;
++        let dependency_is_rightmost = dependency.selector_offset() == 0;
+         if !dependency_is_rightmost {
+             let combinator = dependency
+                 .selector
+-                .combinator_at_match_order(dependency.selector_offset - 1);
++                .combinator_at_match_order(dependency.selector_offset() - 1);
+             if combinator.is_ancestor() {
+                 // We can safely ignore these, since we're about to traverse the
+                 // rest of the affected tree anyway to find the rightmost invalidated element.
+@@ -156,7 +156,7 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+         // position. Before we look for a standin, we need to find which `.item` this element matches - Doing
+         // that would generate more work than it saves.
+         if dependency_is_rightmost
+-            && leftmost_collapse_offset != dependency.selector_offset
++            && leftmost_collapse_offset != dependency.selector_offset()
+             && self
+                 .sibling_traversal_map
+                 .next_sibling_for(&element)
+@@ -177,7 +177,7 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+         matching_context.current_host = host;
+         let sibling_matches = matches_selector(
+             &dependency.selector,
+-            dependency.selector_offset,
++            dependency.selector_offset(),
+             None,
+             sibling,
+             &mut matching_context,
+@@ -198,7 +198,7 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+                 let next = &deps.as_ref().slice()[0];
+                 !matches_selector(
+                     &next.selector,
+-                    next.selector_offset,
++                    next.selector_offset(),
+                     None,
+                     sibling,
+                     &mut matching_context,
+@@ -210,8 +210,8 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+         // (In which case our mutation doesn't really matter), or it doesn't exist at all,
+         // so we can just skip the invalidation.
+         let (combinator, prev_offset) = {
+-            let mut iter = dependency.selector.iter_from(dependency.selector_offset);
+-            let mut o = dependency.selector_offset;
++            let mut iter = dependency.selector.iter_from(dependency.selector_offset());
++            let mut o = dependency.selector_offset();
+             while iter.next().is_some() {
+                 o += 1;
+             }
+@@ -230,7 +230,7 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
+         }
+         !matches_selector(
+             &dependency.selector,
+-            dependency.selector_offset,
++            dependency.selector_offset(),
+             None,
+             element,
+             &mut matching_context,
+@@ -291,7 +291,7 @@ where
+             element,
+             host,
+             dependency,
+-            leftmost_collapse_offset: dependency.selector_offset,
++            leftmost_collapse_offset: dependency.selector_offset(),
+         }
+     }
+ 
+@@ -302,15 +302,15 @@ where
+         // e.g. For `:has(.item .item + .item + .item)`, since the anchor would be located
+         // in the ancestor chain for any invalidation triggered by any `.item` compound,
+         // 4 entries can collapse into one - but keep track of the leftmost offset.
+-        if self.dependency.selector_offset > dependency.selector_offset {
++        if self.dependency.selector_offset() > dependency.selector_offset() {
+             *self = Self {
+                 element,
+                 host,
+                 dependency,
+                 leftmost_collapse_offset: self.leftmost_collapse_offset,
+             };
+-        } else if self.leftmost_collapse_offset < dependency.selector_offset {
+-            self.leftmost_collapse_offset = dependency.selector_offset;
++        } else if self.leftmost_collapse_offset < dependency.selector_offset() {
++            self.leftmost_collapse_offset = dependency.selector_offset();
+         }
+     }
+ }
+@@ -411,8 +411,8 @@ fn invalidation_can_collapse(
+     //
+     // Note, `.a.b` != `.b.a` - doesn't affect correctness, though.
+     // TODO(dshin): Caching this may be worth it as well?
+-    let mut a_iter = a.selector.iter_from(a.selector_offset);
+-    let mut b_iter = b.selector.iter_from(b.selector_offset);
++    let mut a_iter = a.selector.iter_from(a.selector_offset());
++    let mut b_iter = b.selector.iter_from(b.selector_offset());
+     loop {
+         let a_component = a_iter.next();
+         let b_component = b_iter.next();
+@@ -531,7 +531,7 @@ where
+                 }
+                 if early_reject_by_local_name(
+                     &dependency.selector,
+-                    dependency.selector_offset,
++                    dependency.selector_offset(),
+                     element,
+                 ) {
+                     return;
+@@ -563,13 +563,13 @@ where
+         );
+         matching_context.current_host = host;
+         // Pseudos are disallowed in :has, so this should work.
+-        let is_rightmost = if dependency.selector_offset == 0 {
++        let is_rightmost = if dependency.selector_offset() == 0 {
+             SubjectOrPseudoElement::Yes
+         } else {
+             SubjectOrPseudoElement::No
+         };
+         let matches_now = matches_compound_selector(
+-            &mut dependency.selector.iter_from(dependency.selector_offset),
++            &mut dependency.selector.iter_from(dependency.selector_offset()),
+             element,
+             &mut matching_context,
+             is_rightmost,
+@@ -577,7 +577,7 @@ where
+ 
+         let wrapper = ElementWrapper::new(element, snapshots);
+         let matched_then = matches_compound_selector(
+-            &mut dependency.selector.iter_from(dependency.selector_offset),
++            &mut dependency.selector.iter_from(dependency.selector_offset()),
+             wrapper,
+             &mut matching_context,
+             is_rightmost,
+@@ -1107,7 +1107,7 @@ where
+         }
+         outer_dependency
+             .selector
+-            .is_rightmost(outer_dependency.selector_offset)
++            .is_rightmost(outer_dependency.selector_offset())
+     }
+ }
+ 
+@@ -1193,7 +1193,7 @@ where
+                 }
+                 if !matches_selector(
+                     &d.selector,
+-                    d.selector_offset,
++                    d.selector_offset(),
+                     None,
+                     element,
+                     self.matching_context(),
+@@ -1204,7 +1204,7 @@ where
+                 let invalidation_kind = d.invalidation_kind();
+ 
+                 if let DependencyInvalidationKind::Scope(scope_kind) = invalidation_kind
+-                    && d.selector.is_rightmost(d.selector_offset)
++                    && d.selector.is_rightmost(d.selector_offset())
+                 {
+                     if scope_kind == ScopeDependencyInvalidationKind::ScopeEnd {
+                         let invalidations = note_scope_dependency_force_at_subject(
+@@ -1236,8 +1236,8 @@ where
+                     invalidated |= true;
+                     continue;
+                 }
+-                debug_assert_ne!(d.selector_offset, 0);
+-                debug_assert_ne!(d.selector_offset, d.selector.len());
++                debug_assert_ne!(d.selector_offset(), 0);
++                debug_assert_ne!(d.selector_offset(), d.selector.len());
+                 let invalidation = Invalidation::new(d, self.host, None);
+                 invalidated |= push_invalidation(
+                     invalidation,
+diff --git a/engine/stylo/invalidation/element/state_and_attributes.rs b/engine/stylo/invalidation/element/state_and_attributes.rs
+index be39c84..b9a75a1 100644
+--- a/engine/stylo/invalidation/element/state_and_attributes.rs
++++ b/engine/stylo/invalidation/element/state_and_attributes.rs
+@@ -110,7 +110,7 @@ where
+         context.nest_for_scope_condition(scope, |context| {
+             let matches_now = matches_selector_kleene(
+                 &dependency.selector,
+-                dependency.selector_offset,
++                dependency.selector_offset(),
+                 None,
+                 element,
+                 context,
+@@ -126,7 +126,7 @@ where
+ 
+             let matched_then = matches_selector_kleene(
+                 &dependency.selector,
+-                dependency.selector_offset,
++                dependency.selector_offset(),
+                 None,
+                 wrapper,
+                 context,
+@@ -612,7 +612,7 @@ where
+                 return;
+             }
+ 
+-            if dependency.selector.is_rightmost(dependency.selector_offset) {
++            if dependency.selector.is_rightmost(dependency.selector_offset()) {
+                 let force_add = any_next_has_scope_in_negation(dependency);
+                 if scope_kind == ScopeDependencyInvalidationKind::ScopeEnd || force_add {
+                     let invalidations = note_scope_dependency_force_at_subject(
+@@ -636,8 +636,8 @@ where
+             }
+         }
+ 
+-        debug_assert_ne!(dependency.selector_offset, 0);
+-        debug_assert_ne!(dependency.selector_offset, dependency.selector.len());
++        debug_assert_ne!(dependency.selector_offset(), 0);
++        debug_assert_ne!(dependency.selector_offset(), dependency.selector.len());
+ 
+         let invalidation = Invalidation::new(
+             dependency,
+diff --git a/engine/stylo/lib.rs b/engine/stylo/lib.rs
+index ed444d0..a1d54bd 100644
+--- a/engine/stylo/lib.rs
++++ b/engine/stylo/lib.rs
+@@ -346,5 +346,19 @@ where
+     }
+ }
+ 
+-// TODO(emilio): Measure and see if we're wasting a lot of memory on Vec /
+-// SmallVec, and if so consider shrinking those as well.
++impl<A: smallvec::Array> ShrinkIfNeeded for smallvec::SmallVec<A> {
++    fn shrink_if_needed(&mut self) {
++        // They grow by doubling, and most are never added to again.
++        if self.spilled() && self.len() + self.capacity() / 8 < self.capacity() {
++            self.shrink_to_fit();
++        }
++    }
++}
++
++/// Shrinks the lists that a map holds, and the map.
++pub(crate) fn shrink_with_lists<K: Eq + Hash, V: ShrinkIfNeeded, H: BuildHasher>(
++    map: &mut hashbrown::HashMap<K, V, H>,
++) {
++    map.values_mut().for_each(V::shrink_if_needed);
++    map.shrink_if_needed();
++}
+diff --git a/engine/stylo/matching.rs b/engine/stylo/matching.rs
+index 1a82a4c..c2eec9e 100644
+--- a/engine/stylo/matching.rs
++++ b/engine/stylo/matching.rs
+@@ -758,10 +758,14 @@ trait PrivateMatchMethods: TElement {
+                 PseudoElementResolution::IfApplicable,
+             );
+ 
++            let base = match key.pseudo_element {
++                None => resolver.style_without_animations(new_values),
++                Some(_) => new_values.clone(),
++            };
+             animation_set.update_animations_for_new_style::<Self>(
+                 *self,
+                 &shared_context,
+-                &new_values,
++                &base,
+                 &mut resolver,
+             );
+         }
+diff --git a/engine/stylo/media_queries/media_list.rs b/engine/stylo/media_queries/media_list.rs
+index 03dba14..18d2037 100644
+--- a/engine/stylo/media_queries/media_list.rs
++++ b/engine/stylo/media_queries/media_list.rs
+@@ -69,6 +69,7 @@ impl MediaList {
+                 }
+             }
+ 
++            media_queries.shrink_to_fit();
+             MediaList { media_queries }
+         })
+     }
+diff --git a/engine/stylo/properties/declaration_block.rs b/engine/stylo/properties/declaration_block.rs
+index b5d9247..0ef60ed 100644
+--- a/engine/stylo/properties/declaration_block.rs
++++ b/engine/stylo/properties/declaration_block.rs
+@@ -46,6 +46,7 @@ use std::borrow::Cow;
+ use std::fmt::{self, Write};
+ use std::iter::Zip;
+ use std::slice::Iter;
++#[cfg(feature = "gecko")]
+ use std::sync::atomic::AtomicBool;
+ use style_traits::{
+     CssString, CssStringWriter, CssWriter, ParseError, ParsingMode, StyleParseErrorKind, ToCss,
+@@ -233,9 +234,12 @@ pub struct PropertyDeclarationBlock {
+     /// The "important" flag for each declaration in `declarations`.
+     declarations_importance: SmallBitVec,
+ 
+-    /// The set of properties that are present in the block.
+-    property_ids: PropertyDeclarationIdSet,
++    /// The properties that are present in the block, once there are many. Before that, looking
++    /// through the declarations is as fast.
++    #[ignore_malloc_size_of = "small"]
++    property_ids: Option<Box<PropertyDeclarationIdSet>>,
+ 
++    #[cfg(feature = "gecko")]
+     /// Whether this declaration block may be mutated by CSSOM without copying.
+     /// Set when a declaration is shared across elements and needs to be copied, even when not in
+     /// the rule tree, e.g. via the style attribute or the XUL prototype caches.
+@@ -247,13 +251,14 @@ impl to_shmem::ToShmem for PropertyDeclarationBlock {
+         use std::mem::ManuallyDrop;
+         let declarations = self.declarations.to_shmem(builder)?;
+         let declarations_importance = self.declarations_importance.to_shmem(builder)?;
+-        let property_ids = self.property_ids.to_shmem(builder)?;
++        #[cfg(feature = "gecko")]
+         let immutable = AtomicBool::new(true);
+ 
+         Ok(ManuallyDrop::new(Self {
+             declarations: ManuallyDrop::into_inner(declarations),
+             declarations_importance: ManuallyDrop::into_inner(declarations_importance),
+-            property_ids: ManuallyDrop::into_inner(property_ids),
++            property_ids: None,
++            #[cfg(feature = "gecko")]
+             immutable,
+         }))
+     }
+@@ -265,6 +270,7 @@ impl Clone for PropertyDeclarationBlock {
+             declarations: self.declarations.clone(),
+             declarations_importance: self.declarations_importance.clone(),
+             property_ids: self.property_ids.clone(),
++            #[cfg(feature = "gecko")]
+             immutable: AtomicBool::new(false),
+         }
+     }
+@@ -417,21 +423,21 @@ impl PropertyDeclarationBlock {
+         PropertyDeclarationBlock {
+             declarations: ThinVec::new(),
+             declarations_importance: SmallBitVec::new(),
+-            property_ids: PropertyDeclarationIdSet::default(),
++            property_ids: None,
++            #[cfg(feature = "gecko")]
+             immutable: AtomicBool::new(false),
+         }
+     }
+ 
+     /// Create a block with a single declaration
+     pub fn with_one(declaration: PropertyDeclaration, importance: Importance) -> Self {
+-        let mut property_ids = PropertyDeclarationIdSet::default();
+-        property_ids.insert(declaration.id());
+         let mut declarations = ThinVec::with_capacity(1);
+         declarations.push(declaration);
+         PropertyDeclarationBlock {
+             declarations,
+             declarations_importance: SmallBitVec::from_elem(1, importance.important()),
+-            property_ids,
++            property_ids: None,
++            #[cfg(feature = "gecko")]
+             immutable: AtomicBool::new(false),
+         }
+     }
+@@ -493,21 +499,42 @@ impl PropertyDeclarationBlock {
+ 
+     /// Returns a `PropertyDeclarationIdSet` representing the properties that are changed in
+     /// this block.
+-    #[inline]
+-    pub fn property_ids(&self) -> &PropertyDeclarationIdSet {
+-        &self.property_ids
++    pub fn property_ids(&self) -> PropertyDeclarationIdSet {
++        let mut ids = PropertyDeclarationIdSet::default();
++        for declaration in &self.declarations {
++            ids.insert(declaration.id());
++        }
++        ids
+     }
+ 
+     /// Returns whether this block contains a declaration of a given property id.
+     #[inline]
+     pub fn contains(&self, id: PropertyDeclarationId) -> bool {
+-        self.property_ids.contains(id)
++        match self.property_ids {
++            Some(ref ids) => ids.contains(id),
++            None => self.declarations.iter().any(|d| d.id() == id),
++        }
++    }
++
++    /// Notes that a property is about to be added. Returns whether it is new.
++    fn note_property(&mut self, id: PropertyDeclarationId) -> bool {
++        const MANY: usize = 16;
++        if self.property_ids.is_none() {
++            if self.declarations.len() < MANY {
++                return !self.contains(id);
++            }
++            self.property_ids = Some(Box::new(self.property_ids()));
++        }
++        self.property_ids.as_mut().unwrap().insert(id)
+     }
+ 
+     /// Returns whether this block contains any reset longhand.
+     #[inline]
+     pub fn contains_any_reset(&self) -> bool {
+-        self.property_ids.contains_any_reset()
++        self.declarations.iter().any(|d| match d.id() {
++            PropertyDeclarationId::Longhand(id) => !id.inherited(),
++            PropertyDeclarationId::Custom(..) => false,
++        })
+     }
+ 
+     /// Get a declaration for a given property.
+@@ -684,7 +711,7 @@ impl PropertyDeclarationBlock {
+     /// This is only used for parsing and internal use.
+     pub fn push(&mut self, declaration: PropertyDeclaration, importance: Importance) -> bool {
+         let id = declaration.id();
+-        if !self.property_ids.insert(id) {
++        if !self.note_property(id) {
+             let mut index_to_remove = None;
+             for (i, slot) in self.declarations.iter_mut().enumerate() {
+                 if slot.id() != id {
+@@ -832,7 +859,7 @@ impl PropertyDeclarationBlock {
+             debug_assert!(updates.updates.is_empty());
+             for decl in drain.all_shorthand.declarations() {
+                 let id = decl.id();
+-                if self.property_ids.insert(id) {
++                if self.note_property(id) {
+                     self.declarations.push(decl);
+                     self.declarations_importance.push(important);
+                 } else {
+@@ -901,7 +928,7 @@ impl PropertyDeclarationBlock {
+             match *update {
+                 DeclarationUpdate::None => {},
+                 DeclarationUpdate::Append | DeclarationUpdate::AppendAndRemove { .. } => {
+-                    self.property_ids.insert(decl.id());
++                    self.note_property(decl.id());
+                     self.declarations.push(decl);
+                     self.declarations_importance.push(important);
+                 },
+@@ -932,7 +959,9 @@ impl PropertyDeclarationBlock {
+     /// Removes a given declaration at a given index.
+     #[inline]
+     fn remove_declaration_at(&mut self, i: usize) {
+-        self.property_ids.remove(self.declarations[i].id());
++        if let Some(ref mut ids) = self.property_ids {
++            ids.remove(self.declarations[i].id());
++        }
+         self.declarations_importance.remove(i);
+         self.declarations.remove(i);
+     }
+@@ -942,7 +971,7 @@ impl PropertyDeclarationBlock {
+     pub fn clear(&mut self) {
+         self.declarations_importance.clear();
+         self.declarations.clear();
+-        self.property_ids.clear();
++        self.property_ids = None;
+     }
+ 
+     /// <https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-removeproperty>
+@@ -1051,17 +1080,16 @@ impl PropertyDeclarationBlock {
+     pub fn from_animation_value_map(animation_value_map: &AnimationValueMap) -> Self {
+         let len = animation_value_map.len();
+         let mut declarations = ThinVec::with_capacity(len);
+-        let mut property_ids = PropertyDeclarationIdSet::default();
+ 
+-        for (property, animation_value) in animation_value_map.iter() {
+-            property_ids.insert(property.as_borrowed());
++        for (_, animation_value) in animation_value_map.iter() {
+             declarations.push(animation_value.uncompute());
+         }
+ 
+         PropertyDeclarationBlock {
+             declarations,
+-            property_ids,
++            property_ids: None,
+             declarations_importance: SmallBitVec::from_elem(len, false),
++            #[cfg(feature = "gecko")]
+             immutable: AtomicBool::new(false),
+         }
+     }
+@@ -1072,7 +1100,7 @@ impl PropertyDeclarationBlock {
+         matches: impl Fn(&PropertyDeclaration) -> bool,
+     ) -> bool {
+         if let Err(longhand_or_custom) = property.as_shorthand()
+-            && !self.property_ids.contains(longhand_or_custom)
++            && !self.contains(longhand_or_custom)
+         {
+             return false;
+         }
+@@ -1175,7 +1203,10 @@ impl PropertyDeclarationBlock {
+                 //     If all properties that map to shorthand are not present
+                 //     in longhands, continue with the steps labeled shorthand
+                 //     loop.
+-                if !self.property_ids.contains_all_longhands(&longhands) {
++                if !longhands
++                    .iter()
++                    .all(|id| self.contains(PropertyDeclarationId::Longhand(id)))
++                {
+                     continue;
+                 }
+ 
+@@ -1541,7 +1572,21 @@ impl<'i> DeclarationParserState<'i> {
+ 
+     /// Takes the parsed declarations.
+     pub fn take_declarations(&mut self) -> PropertyDeclarationBlock {
+-        std::mem::take(&mut self.output_block)
++        // navegador-win7: uma folha grande tem dezenas de milhares de blocos. O rascunho fica com a folga dele para o
++        // próximo, e cada bloco sai já do tamanho certo.
++        let rascunho = &mut self.output_block;
++        let mut declarations = ThinVec::new();
++        if !rascunho.declarations.is_empty() {
++            declarations.reserve_exact(rascunho.declarations.len());
++            declarations.append(&mut rascunho.declarations);
++        }
++        PropertyDeclarationBlock {
++            declarations,
++            declarations_importance: std::mem::take(&mut rascunho.declarations_importance),
++            property_ids: rascunho.property_ids.take(),
++            #[cfg(feature = "gecko")]
++            immutable: Default::default(),
++        }
+     }
+ 
+     /// Parse a single declaration value.
+diff --git a/engine/stylo/rule_tree/source.rs b/engine/stylo/rule_tree/source.rs
+index 463bf53..38a5d91 100644
+--- a/engine/stylo/rule_tree/source.rs
++++ b/engine/stylo/rule_tree/source.rs
+@@ -109,6 +109,12 @@ impl StyleSource {
+ 
+     /// Marks this block as part of the rule tree.
+     #[inline]
++    #[cfg(feature = "servo")]
++    pub fn mark_in_rule_tree(&self) {}
++
++    /// Marks this block as part of the rule tree.
++    #[inline]
++    #[cfg(feature = "gecko")]
+     pub fn mark_in_rule_tree(&self) {
+         use std::sync::atomic::Ordering;
+         if self.0.is_static() {
+diff --git a/engine/stylo/selector_map.rs b/engine/stylo/selector_map.rs
+index 9ca8075..61818eb 100644
+--- a/engine/stylo/selector_map.rs
++++ b/engine/stylo/selector_map.rs
+@@ -13,7 +13,7 @@ use crate::dom::TElement;
+ use crate::rule_tree::CascadeLevel;
+ use crate::selector_parser::SelectorImpl;
+ use crate::stylist::{CascadeData, ContainerConditionId, Rule, ScopeConditionId, Stylist};
+-use crate::{Atom, LocalName, Namespace, ShrinkIfNeeded, WeakAtom};
++use crate::{Atom, LocalName, Namespace, ShrinkIfNeeded, WeakAtom, shrink_with_lists};
+ use dom::ElementState;
+ use hashbrown::hash_map;
+ use hashbrown::{HashMap, HashSet};
+@@ -186,11 +186,14 @@ impl<T> SelectorMap<T> {
+ 
+     /// Shrink the capacity of the map if needed.
+     pub fn shrink_if_needed(&mut self) {
+-        self.id_hash.shrink_if_needed();
+-        self.class_hash.shrink_if_needed();
+-        self.attribute_hash.shrink_if_needed();
+-        self.local_name_hash.shrink_if_needed();
+-        self.namespace_hash.shrink_if_needed();
++        self.root.shrink_if_needed();
++        self.id_hash.shrink_with_lists();
++        self.class_hash.shrink_with_lists();
++        shrink_with_lists(&mut self.attribute_hash);
++        shrink_with_lists(&mut self.local_name_hash);
++        shrink_with_lists(&mut self.namespace_hash);
++        self.rare_pseudo_classes.shrink_if_needed();
++        self.other.shrink_if_needed();
+     }
+ 
+     /// Clears the hashmap retaining storage.
+@@ -1013,6 +1016,14 @@ impl<V> MaybeCaseInsensitiveHashMap<Atom, V> {
+         self.0.shrink_if_needed()
+     }
+ 
++    /// The same, with the lists in it.
++    pub(crate) fn shrink_with_lists(&mut self)
++    where
++        V: ShrinkIfNeeded,
++    {
++        shrink_with_lists(&mut self.0)
++    }
++
+     /// Returns the value for `key`, inserting `default` if missing. The key is only cloned when
+     /// it's actually inserted.
+     pub fn try_get_or_insert_with(
+diff --git a/engine/stylo/servo/animation.rs b/engine/stylo/servo/animation.rs
+index 76870da..03d7538 100644
+--- a/engine/stylo/servo/animation.rs
++++ b/engine/stylo/servo/animation.rs
+@@ -452,7 +452,7 @@ impl ComputedKeyframe {
+         let mut step_index = 0;
+         while let Some(step) = remaining_steps.next() {
+             let start_percentage = step.start_percentage;
+-            let properties_changed_in_step = step.declarations.property_ids().clone();
++            let properties_changed_in_step = step.declarations.property_ids();
+             let timing_function = step
+                 .timing_function
+                 .clone()
+@@ -1850,7 +1850,7 @@ pub fn maybe_start_animations<E>(
+     E: TElement,
+ {
+     let style = new_style.get_ui();
+-    for (i, name) in style.animation_name_iter().enumerate() {
++    'names: for (i, name) in style.animation_name_iter().enumerate() {
+         let name = match name.as_atom() {
+             Some(atom) => atom,
+             None => continue,
+@@ -1955,7 +1955,7 @@ pub fn maybe_start_animations<E>(
+             if new_animation.name == existing_animation.name {
+                 existing_animation
+                     .update_from_other(&new_animation, context.current_time_for_animations);
+-                return;
++                continue 'names;
+             }
+         }
+ 
+diff --git a/engine/stylo/servo/selector_parser.rs b/engine/stylo/servo/selector_parser.rs
+index de735d3..6cf85cd 100644
+--- a/engine/stylo/servo/selector_parser.rs
++++ b/engine/stylo/servo/selector_parser.rs
+@@ -358,7 +358,7 @@ impl PseudoElement {
+ }
+ 
+ /// The type used for storing `:lang` arguments.
+-pub type Lang = Box<str>;
++pub type Lang = AtomString;
+ 
+ /// The type used to store the state argument to the `:state` pseudo-class.
+ #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq, ToCss, ToShmem)]
+diff --git a/engine/stylo/style_resolver.rs b/engine/stylo/style_resolver.rs
+index b370bd2..efbbe1d 100644
+--- a/engine/stylo/style_resolver.rs
++++ b/engine/stylo/style_resolver.rs
+@@ -664,4 +664,20 @@ where
+         let style = self.cascade_style_and_visited_with_default_parents(inputs);
+         Some(style.0)
+     }
++
++    /// navegador-win7: the style without what animations do to it. Keyframes that leave out their start or end go from or to it.
++    #[cfg(feature = "servo")]
++    pub fn style_without_animations(&mut self, style: &Arc<ComputedValues>) -> Arc<ComputedValues> {
++        let rules = self.context.shared.stylist.rule_tree().remove_animation_rules(style.rules());
++        if rules == *style.rules() {
++            return style.clone();
++        }
++        let inputs = CascadeInputs {
++            rules: Some(rules),
++            visited_rules: style.visited_rules().cloned(),
++            flags: style.flags.for_cascade_inputs(),
++            included_cascade_flags: RuleCascadeFlags::empty(),
++        };
++        self.cascade_style_and_visited_with_default_parents(inputs).0
++    }
+ }
+diff --git a/engine/stylo/stylesheets/rule_list.rs b/engine/stylo/stylesheets/rule_list.rs
+index acf4905..72a7068 100644
+--- a/engine/stylo/stylesheets/rule_list.rs
++++ b/engine/stylo/stylesheets/rule_list.rs
+@@ -53,7 +53,8 @@ impl CssRules {
+     }
+ 
+     /// Trivially construct a new set of CSS rules.
+-    pub fn new(rules: Vec<CssRule>, shared_lock: &SharedRwLock) -> Arc<Locked<CssRules>> {
++    pub fn new(mut rules: Vec<CssRule>, shared_lock: &SharedRwLock) -> Arc<Locked<CssRules>> {
++        rules.shrink_to_fit();
+         Arc::new(shared_lock.wrap(CssRules(rules)))
+     }
+ 
+diff --git a/engine/stylo/stylesheets/rule_parser.rs b/engine/stylo/stylesheets/rule_parser.rs
+index 53a84bd..ebfd851 100644
+--- a/engine/stylo/stylesheets/rule_parser.rs
++++ b/engine/stylo/stylesheets/rule_parser.rs
+@@ -1133,7 +1133,6 @@ impl<'a, 'i> QualifiedRuleParser<'i> for NestedRuleParser<'a, 'i> {
+         start: &ParserState,
+         input: &mut Parser<'i>,
+     ) -> Result<(), ParseError> {
+-        let source_location = start.source_location();
+         let reporting_errors = self.context.error_reporting_enabled();
+         if reporting_errors {
+             self.handle_error_reporting_selectors_pre(start, &selectors);
+@@ -1154,7 +1153,6 @@ impl<'a, 'i> QualifiedRuleParser<'i> for NestedRuleParser<'a, 'i> {
+                 } else {
+                     Some(CssRules::new(result.rules, top.shared_lock))
+                 },
+-                source_location,
+             }))));
+         Ok(())
+     }
+diff --git a/engine/stylo/stylesheets/style_rule.rs b/engine/stylo/stylesheets/style_rule.rs
+index 75a8556..f718ca1 100644
+--- a/engine/stylo/stylesheets/style_rule.rs
++++ b/engine/stylo/stylesheets/style_rule.rs
+@@ -11,7 +11,6 @@ use crate::shared_lock::{
+     DeepCloneWithLock, Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard,
+ };
+ use crate::stylesheets::{CssRules, style_or_page_rule_to_css};
+-use cssparser::SourceLocation;
+ #[cfg(feature = "gecko")]
+ use malloc_size_of::{
+     MallocSizeOf, MallocSizeOfOps, MallocUnconditionalShallowSizeOf, MallocUnconditionalSizeOf,
+@@ -30,8 +29,6 @@ pub struct StyleRule {
+     pub block: Arc<Locked<PropertyDeclarationBlock>>,
+     /// The nested rules to this style rule. Only non-`None` when nesting is enabled.
+     pub rules: Option<Arc<Locked<CssRules>>>,
+-    /// The location in the sheet where it was found.
+-    pub source_location: SourceLocation,
+ }
+ 
+ impl DeepCloneWithLock for StyleRule {
+@@ -48,7 +45,6 @@ impl DeepCloneWithLock for StyleRule {
+                 let rules = rules.read_with(guard);
+                 Arc::new(lock.wrap(rules.deep_clone_with_lock(lock, guard)))
+             }),
+-            source_location: self.source_location,
+         }
+     }
+ }
+diff --git a/engine/stylo/stylist.rs b/engine/stylo/stylist.rs
+index b1adc7c..525496a 100644
+--- a/engine/stylo/stylist.rs
++++ b/engine/stylo/stylist.rs
+@@ -1939,7 +1939,7 @@ impl Stylist {
+                         |selector_and_hashes| {
+                             selectors_matched.push(matches_selector(
+                                 &selector_and_hashes.selector,
+-                                selector_and_hashes.selector_offset,
++                                selector_and_hashes.selector_offset as usize,
+                                 Some(&selector_and_hashes.hashes),
+                                 element,
+                                 matching_context,
+@@ -1962,7 +1962,7 @@ impl Stylist {
+                 |selector_and_hashes| {
+                     selectors_matched.push(matches_selector(
+                         &selector_and_hashes.selector,
+-                        selector_and_hashes.selector_offset,
++                        selector_and_hashes.selector_offset as usize,
+                         Some(&selector_and_hashes.hashes),
+                         element,
+                         &mut matching_context,
+@@ -2549,7 +2549,7 @@ impl MallocSizeOf for ExtraStyleData {
+ struct RevalidationSelectorAndHashes {
+     #[ignore_malloc_size_of = "CssRules have primary refs, we measure there"]
+     selector: Selector<SelectorImpl>,
+-    selector_offset: usize,
++    selector_offset: u32,
+     hashes: AncestorHashes,
+ }
+ 
+@@ -2578,7 +2578,7 @@ impl RevalidationSelectorAndHashes {
+ 
+         RevalidationSelectorAndHashes {
+             selector,
+-            selector_offset,
++            selector_offset: selector_offset as u32,
+             hashes,
+         }
+     }
+@@ -2586,7 +2586,7 @@ impl RevalidationSelectorAndHashes {
+ 
+ impl SelectorMapEntry for RevalidationSelectorAndHashes {
+     fn selector(&self) -> SelectorIter<'_, SelectorImpl> {
+-        self.selector.iter_from(self.selector_offset)
++        self.selector.iter_from(self.selector_offset as usize)
+     }
+ }
+ 
+diff --git a/engine/stylo/values/specified/counters.rs b/engine/stylo/values/specified/counters.rs
+index 4cc8f30..8b40765 100644
+--- a/engine/stylo/values/specified/counters.rs
++++ b/engine/stylo/values/specified/counters.rs
+@@ -234,6 +234,8 @@ impl Parse for Content {
+             return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
+         }
+         let alt_start = alt_start.unwrap_or(items.len());
++        // Mostly one item, while the first push made room for four.
++        items.shrink_to_fit();
+         Ok(generics::Content::Items(generics::GenericContentItems {
+             items,
+             alt_start,

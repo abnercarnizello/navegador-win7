@@ -9,16 +9,23 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod baixar;
+mod flash;
+mod imprimir;
 mod sistema;
 mod teclas;
-#[cfg(windows)]
-mod win7;
+mod uso;
+/// Onde o printing.rs do Sanderling procura a janela.
+mod window {
+    pub use winit::window::Window;
+}
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use euclid::Scale;
@@ -34,19 +41,19 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, Window, WindowId};
 
 const LINHA: f64 = 38.0; // pontos por passo da roda, como no servoshell
-const PAGINA_JS: &str = include_str!("pagina.js");
+const PAGINA_JS: &str = concat!(include_str!("pagina.js"), include_str!("flash.js"), include_str!("campos.js"), include_str!("caches.js"));
 /// Separa HTML de texto no que o pagina.js manda para a área de transferência.
 const MARCA: &str = "\u{1}html\u{1}";
 /// Recados do pagina.js ao motor, por prompt(), que é síncrono: ler o guardado, guardar, baixar.
 const LE: &str = "\u{1}le\u{1}";
 const GUARDA: &str = "\u{1}guarda\u{1}";
-/// Pedido ao servo-script alterado: coleta que compacta. Só este programa consegue fazer.
-const COMPACTAR: &str = "\u{1}compactar\u{1}";
 const BAIXA: &str = "\u{1}baixa\u{1}";
 
 enum Pedido {
     Acorda,
     Abre(String),
+    /// Vem de outra linha de execução, como a que baixa arquivos.
+    Avisa(String, Option<WebViewId>),
 }
 
 #[derive(Clone)]
@@ -67,9 +74,66 @@ struct Janela {
     webview: WebView,
     mouse: Cell<DevicePoint>,
     teclas: RefCell<HashMap<InputEventId, KeyboardEvent>>,
-    /// Quando devolver a memória que a página já não usa: a coleta para a página por um instante, então espera uma folga.
-    /// Quando compactar, e se falta a segunda passada: a primeira manda comprimir os scripts, a segunda solta o original.
-    faxina: Cell<Option<(Instant, bool)>>,
+    /// Quando devolver ao sistema a memória que só serviu para desenhar a página, e desde quando isso espera uma folga.
+    faxina: Cell<Option<(Instant, Instant)>>,
+    /// A faxina desenha a tela mais uma vez, e isso não pede outra.
+    limpa_ate: Cell<Option<Instant>>,
+    minimizada: Cell<bool>,
+    coberta: Cell<bool>,
+    /// Quando ver de novo se outra janela a cobre: enquanto ela desenha, ou para saber que voltou.
+    olhar: Cell<Option<Instant>>,
+}
+
+impl Janela {
+    /// Coberta por outra janela, a página não precisa animar. O winit só avisa disso fora do Windows.
+    fn ve_se_cobrem(&self) {
+        let coberta = !self.minimizada.get() && sistema::coberta(&self.window);
+        self.olhar.set(coberta.then(|| Instant::now() + Duration::from_millis(250)));
+        if self.coberta.replace(coberta) != coberta && !self.minimizada.get() {
+            if coberta { self.webview.hide() } else { self.webview.show() }
+        }
+    }
+
+    /// Marca a faxina para quando a tela parar, ou para daqui a pouco se ela nunca para.
+    fn mexeu(&self) {
+        let agora = Instant::now();
+        if self.limpa_ate.get().is_none_or(|t| t < agora) {
+            let desde = self.faxina.get().map_or(agora, |(_, desde)| desde);
+            self.faxina.set(Some(((agora + FOLGA).min(desde + 10 * FOLGA), desde)));
+        }
+    }
+}
+
+/// Quanto a tela tem de ficar parada para a faxina.
+const FOLGA: Duration = Duration::from_secs(3);
+/// Quanto a página de onde se saiu ainda fica inteira, para Voltar ser na hora. Com algo digitado, dez vezes isso.
+const GUARDA_PAGINA: Duration = Duration::from_secs(30);
+
+/// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar e, desde o
+/// começo, o total de cada processo. Sem os endereços das páginas.
+fn relatar_memoria(servo: &Servo, coberta: bool) -> Option<Instant> {
+    let arquivo = std::env::var_os("MOTOR_MEMORIA")?;
+    thread_local!(static QUANDO: Cell<Option<Instant>> = const { Cell::new(None) });
+    static TOTAIS: Mutex<String> = Mutex::new(String::new());
+    let (agora, depois) = (Instant::now(), Instant::now() + Duration::from_secs(30));
+    let quando = QUANDO.get().unwrap_or(depois);
+    QUANDO.set(Some(if quando <= agora { depois } else { quando }));
+    if quando <= agora && let Ok(r) = GenericCallback::new(move |r: Result<profile_traits::mem::MemoryReportResult, _>| {
+        // As partes de uma página vêm com o endereço dela, que pode ter o número de um paciente.
+        let sem = |p: &str| if p.contains("://") || p.starts_with("url(") { "página".into() } else { p.to_owned() };
+        let mut t = String::new();
+        for p in r.into_iter().flat_map(|r| r.results) {
+            t += &format!("## processo {} principal={}\n", p.pid, p.is_main_process);
+            if let Some(u) = uso::uso(p.pid as u32) {
+                TOTAIS.lock().unwrap().push_str(&format!("processo {}: na RAM {} MB, reservada {} MB, processador {:.1} s, coberta {coberta}\n", p.pid, u.ram >> 20, u.reservado >> 20, u.segundos));
+            }
+            p.reports.iter().for_each(|x| t += &format!("{}\t{:?}\t{}\n", x.size / 1024, x.kind, x.path.iter().map(|p| sem(p)).collect::<Vec<_>>().join("/")));
+        }
+        let _ = std::fs::write(&arquivo, format!("motor {}\n{}{t}", env!("CARGO_PKG_VERSION"), TOTAIS.lock().unwrap()));
+    }) {
+        servo.create_memory_report(r);
+    }
+    QUANDO.get()
 }
 
 /// O que o Servo avisa no meio do trabalho dele fica guardado e é feito depois: menus e caixas do Windows têm laço de
@@ -78,6 +142,7 @@ enum Tarefa {
     Controle(WebViewId, EmbedderControl),
     Nova(CreateNewWebViewRequest),
     Fecha(WebViewId),
+    Imprime(WebViewId),
 }
 
 struct Estado {
@@ -114,6 +179,7 @@ impl Delegado {
 impl WebViewDelegate for Delegado {
     fn notify_new_frame_ready(&self, w: WebView) {
         if let Some(j) = self.janela(&w) {
+            j.mexeu();
             j.window.request_redraw();
         }
     }
@@ -142,10 +208,9 @@ impl WebViewDelegate for Delegado {
     }
 
     fn notify_load_status_changed(&self, w: WebView, s: LoadStatus) {
-        let (LoadStatus::Complete, Some(j), Some(e)) = (s, self.janela(&w), self.estado()) else { return };
-        j.faxina.set(Some((Instant::now() + Duration::from_secs(5), true)));
-        // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
-        e.servo.network_manager().clear_cache();
+        if let (LoadStatus::Complete, Some(j)) = (s, self.janela(&w)) {
+            j.mexeu();
+        }
     }
 
     fn notify_closed(&self, w: WebView) {
@@ -156,12 +221,19 @@ impl WebViewDelegate for Delegado {
         let Some(j) = self.janela(&w) else { return };
         let Some(e) = j.teclas.borrow_mut().remove(&id) else { return };
         if !r.intersects(InputEventResult::DefaultPrevented | InputEventResult::Consumed) {
+            if e.event.state == KeyState::Down && e.event.modifiers == Modifiers::CONTROL && matches!(&e.event.key, Key::Character(c) if c.eq_ignore_ascii_case("p")) {
+                return self.tarefa(Tarefa::Imprime(w.id()));
+            }
             atalho(&w, &e);
         }
     }
 
     fn notify_crashed(&self, _: WebView, motivo: String, pilha: Option<String>) {
         anotar(&format!("a página caiu: {motivo}\n{}", pilha.unwrap_or_default()));
+    }
+
+    fn notify_print_requested(&self, w: WebView) {
+        self.tarefa(Tarefa::Imprime(w.id()));
     }
 
     fn request_create_new(&self, _: WebView, r: CreateNewWebViewRequest) {
@@ -227,6 +299,24 @@ struct App {
     primeiro: Option<String>,
     despertador: Despertador,
     estado: Option<Rc<Estado>>,
+    impressao: Option<imprimir::Impressao>,
+}
+
+/// Partes do CSS que o Servo não deixa ligar pelas preferências dele.
+fn ligar_estilos() {
+    stylo_static_prefs::set_pref!("layout.css.svg-properties.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.at-scope.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.counters.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.style-queries.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.transform-box.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.appearance.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.text-overflow.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.line-clamp.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.display-webkit-box.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.text-wrap-style.balance.enabled", true);
 }
 
 impl App {
@@ -234,11 +324,34 @@ impl App {
         if let Some(e) = &self.estado {
             return e.clone();
         }
-        let opts = Opts { config_dir: Some(self.perfil.clone()), ..Default::default() };
+        let opts = Opts { config_dir: Some(self.perfil.clone()), multiprocess: true, hard_fail: false, ..Default::default() };
+        ligar_estilos();
         let mut prefs = Preferences {
+            // O que o Servo já tem, mas deixa desligado, e as páginas de hoje usam. A lista é a do Sanderling.
+            dom_adoptedstylesheet_enabled: true,
             dom_async_clipboard_enabled: true,
+            dom_composition_event_enabled: true,
+            dom_entries_api_enabled: true,
+            dom_exec_command_enabled: true,
+            dom_fontface_enabled: true,
+            dom_indexeddb_enabled: true,
+            dom_intersection_observer_enabled: true,
+            dom_offscreen_canvas_enabled: true,
+            dom_permissions_enabled: true,
+            dom_storage_manager_api_enabled: true,
+            dom_visual_viewport_enabled: true,
+            dom_web_animations_enabled: true,
+            dom_webgl2_enabled: true, // sem ele o Ruffle não desenha telas em Flex
+            layout_css_aspect_ratio_enabled: true,
+            layout_css_backdrop_filter_enabled: true,
+            layout_css_container_queries_enabled: true,
+            layout_css_font_variations_enabled: true,
+            layout_css_webkit_text_fill_color_enabled: true,
+            user_agent: UserAgentPlatform::default().to_user_agent_string().replace("Servo/", "Gecko/20100101 Servo/"),
+            session_history_max_length: 1,
             // Dois núcleos e 2 GB: menos linhas de layout e memória devolvida cedo.
             layout_threads: 1,
+            thread_pool_async_runtime_workers_max: 2,
             js_mem_gc_compacting_enabled: true,
             network_http_cache_size: 100,
             network_local_directory_listing_enabled: false,
@@ -255,12 +368,20 @@ impl App {
                 Err(_) => prefs = antes,
             }
         }
+        let mut protocolos = servo::protocol_handler::ProtocolRegistry::default();
+        let pasta = std::env::current_exe().unwrap_or_default().with_file_name("flash");
+        if pasta.join("ruffle.js").exists() {
+            let _ = protocolos.register("flash", flash::Flash { pasta, sites: None });
+        }
         let servo = ServoBuilder::default()
             .opts(opts)
             .preferences(prefs)
             .event_loop_waker(Box::new(self.despertador.clone()))
+            .protocol_registry(protocolos)
             .build();
         servo.setup_logging();
+        servo.keep_left_pages_for(GUARDA_PAGINA);
+        servo_allocator::give_back_while_resting();
         let conteudo = Rc::new(UserContentManager::new(&servo));
         conteudo.add_script(Rc::new(UserScript::new(PAGINA_JS.into(), None)));
         let e = Rc::new(Estado {
@@ -282,7 +403,13 @@ impl App {
         };
         let contexto = {
             let (Ok(tela), Ok(j)) = (laco.display_handle(), window.window_handle()) else { return };
-            match WindowRenderingContext::new(tela, j, tamanho(&window)) {
+            // As janelas desenham com o mesmo contexto de vídeo: um para cada custava uns 30 MB.
+            let outra = self.estado.as_ref().and_then(|e| Some(e.janelas.borrow().values().next()?.contexto.clone()));
+            let contexto = match outra {
+                Some(c) => c.new_beside(j, tamanho(&window)),
+                None => WindowRenderingContext::new(tela, j, tamanho(&window)),
+            };
+            match contexto {
                 Ok(c) => Rc::new(c),
                 Err(e) => return falhar(&format!("O vídeo deste PC não aceitou o motor: {e:?}")),
             }
@@ -303,7 +430,7 @@ impl App {
         webview.set_focused(true);
         window.set_visible(true);
         window.focus_window();
-        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default() };
+        let j = Janela { window: window.clone(), contexto, webview, mouse: Default::default(), teclas: Default::default(), faxina: Default::default(), limpa_ate: Default::default(), minimizada: Default::default(), coberta: Default::default(), olhar: Default::default() };
         estado.janelas.borrow_mut().insert(window.id(), Rc::new(j));
         anotar("janela aberta");
     }
@@ -328,6 +455,11 @@ impl App {
                         self.fechar(laco, j.window.id());
                     }
                 }
+                Tarefa::Imprime(id) => {
+                    if let (Some(j), None) = (e.da(id), &self.impressao) {
+                        self.impressao = Some(imprimir::Impressao::nova(j.webview.clone(), j.window.clone(), j.contexto.clone()));
+                    }
+                }
                 Tarefa::Controle(id, c) => {
                     if let Some(j) = e.da(id) {
                         controle(&j, c);
@@ -337,9 +469,30 @@ impl App {
         }
     }
 
+    /// Um passo da impressão em curso. Devolve quando voltar.
+    fn imprimir(&mut self) -> Option<Instant> {
+        use imprimir::Passo::*;
+        let e = self.estado.clone()?;
+        let texto = match self.impressao.as_mut()?.passo(&e.servo) {
+            Espera(quando) => return quando,
+            Pronto(titulo, pdf) => match salvar(&sistema::downloads(), &nome_de_arquivo(&format!("{}.pdf", titulo.replace(['/', '\\'], "-"))), &pdf) {
+                Ok(nome) if sistema::abrir(&sistema::downloads().join(&nome)) => None,
+                Ok(nome) => Some(format!("O PDF para imprimir está na pasta Downloads: {nome}")),
+                Err(e) => Some(format!("Não consegui salvar o PDF para imprimir: {e}")),
+            },
+            Falhou(erro) => Some(format!("Não consegui imprimir: {erro}")),
+        };
+        self.impressao = None;
+        if let Some(texto) = texto {
+            let _ = self.despertador.0.send_event(Pedido::Avisa(texto, None));
+        }
+        None
+    }
+
     fn fechar(&mut self, laco: &ActiveEventLoop, id: WindowId) {
         let Some(e) = &self.estado else { return };
         let j = e.janelas.borrow_mut().remove(&id);
+        self.impressao.take_if(|i| j.as_ref().is_some_and(|j| i.da(&j.window)));
         drop(j);
         if e.janelas.borrow().is_empty() {
             // Como no Chrome: o login que o site quis só até fechar não vai para o disco.
@@ -463,17 +616,22 @@ fn nome_de_arquivo(n: &str) -> String {
 }
 
 /// Nunca por cima de outro: "laudo.rtf", "laudo (1).rtf"...
-fn salvar(pasta: &std::path::Path, nome: &str, dados: &[u8]) -> std::io::Result<String> {
+fn criar(pasta: &std::path::Path, nome: &str) -> std::io::Result<(std::fs::File, String)> {
     let (base, ext) = nome.rsplit_once('.').map_or((nome, String::new()), |(b, e)| (b, format!(".{e}")));
     for n in 0.. {
         let tentativa = if n == 0 { nome.to_string() } else { format!("{base} ({n}){ext}") };
         match std::fs::File::create_new(pasta.join(&tentativa)) {
-            Ok(mut f) => return f.write_all(dados).map(|_| tentativa),
+            Ok(f) => return Ok((f, tentativa)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 999 => {}
             Err(e) => return Err(e),
         }
     }
     unreachable!()
+}
+
+fn salvar(pasta: &std::path::Path, nome: &str, dados: &[u8]) -> std::io::Result<String> {
+    let (mut f, nome) = criar(pasta, nome)?;
+    f.write_all(dados).map(|_| nome)
 }
 
 fn em_portugues(a: ContextMenuAction) -> Option<&'static str> {
@@ -512,22 +670,43 @@ impl ApplicationHandler<Pedido> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         let Some(e) = &self.estado else { return };
         for j in e.janelas.borrow().values() {
-            let agora = Instant::now();
-            if let Some((_, falta)) = j.faxina.get().filter(|f| f.0 <= agora) {
-                j.faxina.set(falta.then(|| (agora + Duration::from_secs(5), false)));
-                j.webview.evaluate_javascript(COMPACTAR, |_| {});
+            if j.coberta.get() && j.olhar.get().is_some_and(|t| t <= Instant::now()) {
+                j.ve_se_cobrem();
+            }
+            if j.faxina.get().is_some_and(|(t, _)| t <= Instant::now()) {
+                j.faxina.set(None);
+                j.limpa_ate.set(Some(Instant::now() + Duration::from_millis(500)));
+                // Os arquivos já viraram página: a cópia deles não volta a servir enquanto ela estiver aberta.
+                e.servo.network_manager().clear_cache();
+                e.servo.release_render_targets();
+                servo_allocator::release_memory();
             }
         }
     }
 
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
-        let proxima = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| j.faxina.get()).map(|f| f.0).min());
+        let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| Some(j.faxina.get()?.0)).min());
+        let olhar = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter(|j| j.coberta.get()).filter_map(|j| j.olhar.get()).min());
+        let medida = self.estado.as_ref().and_then(|e| relatar_memoria(&e.servo, e.janelas.borrow().values().all(|j| j.coberta.get() || j.minimizada.get())));
+        let proxima = faxina.into_iter().chain(self.imprimir()).chain(medida).chain(olhar).min();
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn user_event(&mut self, laco: &ActiveEventLoop, p: Pedido) {
-        if let Pedido::Abre(u) = p {
-            self.abrir_endereco(laco, &u);
+        match p {
+            Pedido::Acorda => {}
+            Pedido::Abre(u) => self.abrir_endereco(laco, &u),
+            Pedido::Avisa(texto, de) => {
+                let mut js: Vec<_> = self.estado.as_ref().map(|e| e.janelas.borrow().values().cloned().collect()).unwrap_or_default();
+                // A janela aberta só para baixar o arquivo não tem página: fecha.
+                let vazia = |j: &Rc<Janela>| Some(j.webview.id()) == de && j.webview.url().is_none_or(|u| u.as_str() == "about:blank");
+                if js.len() > 1 && let Some(n) = js.iter().position(vazia) {
+                    self.fechar(laco, js.swap_remove(n).window.id());
+                }
+                if let Some(j) = js.iter().find(|j| j.window.has_focus()).or(js.first()) {
+                    sistema::caixa(&j.window, &texto, false);
+                }
+            }
         }
         self.girar(laco);
     }
@@ -536,25 +715,38 @@ impl ApplicationHandler<Pedido> for App {
         let Some(e) = self.estado.clone() else { return };
         let Some(j) = e.janelas.borrow().get(&id).cloned() else { return };
         let w = &j.webview;
-        if matches!(evento, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) {
-            j.faxina.set(Some((Instant::now() + Duration::from_secs(30), true)));
-        }
         match evento {
             WindowEvent::CloseRequested => return self.fechar(laco, id),
             WindowEvent::RedrawRequested => {
                 w.paint();
                 j.contexto.present();
+                if j.olhar.get().is_none_or(|t| t <= Instant::now()) {
+                    j.ve_se_cobrem();
+                    j.olhar.set(j.olhar.get().or(Some(Instant::now() + Duration::from_secs(1))));
+                }
             }
-            WindowEvent::Resized(t) if t.width > 0 && t.height > 0 => w.resize(t),
+            WindowEvent::Resized(t) if t.width > 0 && t.height > 0 => {
+                if j.minimizada.replace(false) {
+                    j.coberta.set(false);
+                    w.show();
+                }
+                w.resize(t)
+            }
+            // Minimizar, no Windows, chega assim: a página não precisa animar.
+            WindowEvent::Resized(_) if !j.minimizada.replace(true) => w.hide(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => w.set_hidpi_scale_factor(Scale::new(scale_factor as f32)),
-            WindowEvent::Focused(f) => w.set_focused(f),
+            WindowEvent::Focused(f) => {
+                w.set_focused(f);
+                j.ve_se_cobrem();
+            }
             // Janela minimizada ou coberta não precisa animar.
             WindowEvent::Occluded(coberta) => if coberta { w.hide() } else { w.show() },
             WindowEvent::ModifiersChanged(m) => e.modificadores.set(m.state()),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                let t = teclas::keyboard_event_from_winit(&event, e.modificadores.get());
-                let id = w.notify_input_event(InputEvent::Keyboard(t.clone()));
-                j.teclas.borrow_mut().insert(id, t);
+                for t in teclas::eventos(&event, e.modificadores.get()) {
+                    let id = w.notify_input_event(InputEvent::Keyboard(t.clone()));
+                    j.teclas.borrow_mut().insert(id, t);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = DevicePoint::new(position.x as f32, position.y as f32);
@@ -624,6 +816,20 @@ fn argumento(nome: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    servo_allocator::save_memory();
+    // O próprio motor abre este programa de novo para cada site, num processo sem direito a arquivo, rede ou janela.
+    let mut args = std::env::args().skip(1);
+    if let (Some("--content-process"), Some(senha)) = (args.next().as_deref(), args.next()) {
+        #[cfg(windows)]
+        sanderling_sandbox::wait_exactly();
+        return servo::run_content_process(senha, || None);
+    }
+    // Carregada tarde pelo build.rs, mas antes de desenhar: assim vale a que estiver ao lado do programa, como o Mesa.
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::LoadLibraryA(c"opengl32.dll".as_ptr().cast());
+        windows_sys::Win32::Media::timeBeginPeriod(1);
+    }
     let (Some(perfil), Some(endereco)) = (argumento("--user-data-dir="), argumento("--app=").and_then(|a| a.into_os_string().into_string().ok())) else {
         return sistema::erro("Este programa é aberto pela barra: use o Navegador.exe.");
     };
@@ -640,8 +846,9 @@ fn main() {
         anotar(&format!("pânico em {:?}: {i}", std::thread::current().name()));
         padrao(i);
     }));
-    rustls::crypto::aws_lc_rs::default_provider().install_default().expect("criptografia");
-    let mut app = App { perfil, primeiro: Some(endereco), despertador: Despertador(laco.create_proxy()), estado: None };
+    sanderling_crypto::provider().install_default().expect("criptografia");
+    net::download::set_download_handler(Some(std::sync::Arc::new(baixar::Baixar(laco.create_proxy()))));
+    let mut app = App { perfil, primeiro: Some(endereco), despertador: Despertador(laco.create_proxy()), estado: None, impressao: None };
     if let Err(e) = laco.run_app(&mut app) {
         falhar(&format!("O motor parou: {e}"));
     }

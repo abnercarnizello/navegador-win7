@@ -1,0 +1,741 @@
+# caminho em src/ <TAB> texto em inglês, como está no fonte <TAB> texto em português
+# ⏎ é uma quebra de linha de verdade no fonte. Quem aplica é traduz.py.
+# browser/ad_blocking.rs
+browser/ad_blocking.rs	No ads or trackers blocked on this page	Nenhum anúncio ou rastreador bloqueado aqui
+browser/ad_blocking.rs	1 ad or tracker blocked on this page	1 anúncio ou rastreador bloqueado aqui
+browser/ad_blocking.rs	{count} ads and trackers blocked on this page	{count} anúncios e rastreadores bloqueados aqui
+browser/ad_blocking.rs	Allow ads on {site}	Desligar a proteção em {site}
+browser/ad_blocking.rs	Ads are allowed on {site}	A proteção está desligada em {site}
+browser/ad_blocking.rs	Block ads on {site} again	Ligar a proteção em {site} de novo
+browser/ad_blocking.rs	Turn off ad blocking	Desativar bloqueio de anúncios
+browser/ad_blocking.rs	Turn on ad blocking	Ativar bloqueio de anúncios
+# browser/address_menu.rs
+browser/address_menu.rs	Paste and search	Colar e pesquisar
+browser/address_menu.rs	Paste and go	Colar e acessar
+browser/address_menu.rs	Undo	Desfazer
+browser/address_menu.rs	Cut	Recortar
+browser/address_menu.rs	Copy	Copiar
+browser/address_menu.rs	Paste	Colar
+browser/address_menu.rs	Delete	Excluir
+browser/address_menu.rs	Select all	Selecionar tudo
+browser/address_menu.rs	History	Histórico
+browser/address_menu.rs	Updates	Atualizações
+browser/address_menu.rs	Report a problem	Relatar um problema
+# browser/app_links.rs
+browser/app_links.rs	The app did not open	O aplicativo não abriu
+browser/app_links.rs	The system could not hand the link to it. The link may be too long, \⏎                               or the app may have to be installed again.	O sistema não conseguiu passar o link para ele. O link pode ser longo demais, ou talvez seja preciso reinstalar o aplicativo.
+browser/app_links.rs	This	Isto
+browser/app_links.rs	A page that does not say where it is from	Uma página que não informa de onde é
+browser/app_links.rs	No app on this computer opens links that start with \"{scheme}:\".	Nenhum aplicativo neste computador abre links que começam com \"{scheme}:\".
+browser/app_links.rs	{from} wants to open a link that starts with \"{scheme}:\", but no app on this \⏎                 computer opens those.	{from} quer abrir um link que começa com \"{scheme}:\", mas nenhum aplicativo neste computador abre esse tipo de link.
+browser/app_links.rs	No app for this link	Nenhum aplicativo para este link
+browser/app_links.rs	{text}\nIf you have the app, open it once or install it again.	{text}\nSe você tem o aplicativo, abra-o uma vez ou instale-o de novo.
+browser/app_links.rs	Open {name}?	Abrir {name}?
+browser/app_links.rs	Open another app?	Abrir outro aplicativo?
+browser/app_links.rs	the app for links that start with \"{scheme}:\"	o aplicativo de links que começam com \"{scheme}:\"
+browser/app_links.rs	This link is for {app}.	Este link abre com {app}.
+browser/app_links.rs	{from} wants to open a link in {app}.	{from} quer abrir um link com {app}.
+browser/app_links.rs	Open	Abrir
+# browser/bookmark_bar.rs
+browser/bookmark_bar.rs	Empty	Vazia
+browser/bookmark_bar.rs	Open all {pages} in new tabs	Abrir as {pages} em novas abas
+browser/bookmark_bar.rs	Open in new tab	Abrir em nova aba
+browser/bookmark_bar.rs	Edit…	Editar…
+browser/bookmark_bar.rs	Open all in new tabs	Abrir tudo em novas abas
+browser/bookmark_bar.rs	Rename…	Renomear…
+browser/bookmark_bar.rs	Delete	Excluir
+browser/bookmark_bar.rs	Undo delete	Desfazer exclusão
+browser/bookmark_bar.rs	New folder…	Nova pasta…
+browser/bookmark_bar.rs	Import from Brave or Chrome…	Importar do Brave ou Chrome…
+browser/bookmark_bar.rs	Hide	Ocultar
+browser/bookmark_bar.rs	Show	Mostrar
+browser/bookmark_bar.rs	{verb} bookmarks bar (Ctrl+Shift+B)	{verb} barra de favoritos (Ctrl+Shift+B)
+browser/bookmark_bar.rs	Edit bookmark	Editar favorito
+browser/bookmark_bar.rs	New folder	Nova pasta
+browser/bookmark_bar.rs	Bookmark	Favorito
+browser/bookmark_bar.rs	Bookmark added	Favorito adicionado
+browser/bookmark_bar.rs	Rename folder	Renomear pasta
+# bookmarks.rs
+bookmarks.rs	Bookmarks bar	Barra de favoritos
+bookmarks.rs	Other bookmarks	Outros favoritos
+# extensions/bookmarks.rs
+extensions/bookmarks.rs	Bookmarks bar	Barra de favoritos
+extensions/bookmarks.rs	Other bookmarks	Outros favoritos
+# import/mod.rs
+import/mod.rs	Mobile bookmarks	Favoritos do celular
+# browser/counting.rs
+browser/counting.rs	Once a day, Sanderling reports that it was used, but not by whom.	Uma vez por dia, o navegador informa que foi usado, mas não por quem.
+browser/counting.rs	What is sent	O que é enviado
+browser/counting.rs	Turn off	Desativar
+# browser/devtools/chat.rs
+browser/devtools/chat.rs	Cancelled	Cancelado
+browser/devtools/chat.rs	Local model timed out	O modelo local demorou demais
+browser/devtools/chat.rs	Local server returned {}	O servidor local respondeu {}
+browser/devtools/chat.rs	Missing chat reply	Faltou a resposta do chat
+browser/devtools/chat.rs	Expected one short command	Era esperado um único comando curto
+# browser/devtools/mod.rs
+browser/devtools/mod.rs	:inspect CSS   box and computed style\n:overflow      offscreen boxes\n:read          visible text\n:click CSS     click a match\n:scroll N      scroll by N pixels\n:shot          save viewport PNG\n:open URL      HTTP or HTTPS\n:back  :forward  :reload\n:clear         clear console\n:help          command list	:inspect CSS   caixa e estilo calculado\n:overflow      caixas fora da tela\n:read          texto visível\n:click CSS     clica no elemento\n:scroll N      rola N pixels\n:shot          salva a tela em PNG\n:open URL      HTTP ou HTTPS\n:back  :forward  :reload\n:clear         limpa o console\n:help          lista de comandos
+browser/devtools/mod.rs	allow pasting	permitir colar
+browser/devtools/mod.rs	Nothing was pasted.\nCode from someone else can take\nover your accounts on this site.\nIf you understand the code, type\nallow pasting\nand press Enter. Then paste again.	Nada foi colado.\nCódigo de outra pessoa pode tomar\nsuas contas neste site.\nSe você entende o código, digite\npermitir colar\ne tecle Enter. Depois cole de novo.
+browser/devtools/mod.rs	\nUntrusted console output:\n	\nSaída do console (não confiável):\n
+browser/devtools/mod.rs	Included the selected console result	A saída selecionada do console foi incluída
+browser/devtools/mod.rs	Viewport saved	Imagem da tela salva
+browser/devtools/mod.rs	Chat worker stopped	O processo do chat parou
+browser/devtools/mod.rs	Proposed command\n{command}	Comando proposto\n{command}
+browser/devtools/mod.rs	Local chat failed. {error}	O chat local falhou. {error}
+browser/devtools/mod.rs	Inspect at {x:.0}, {y:.0}	Inspecionar em {x:.0}, {y:.0}
+browser/devtools/mod.rs	Pasting is allowed now	Agora é permitido colar
+browser/devtools/mod.rs	The last picture is still being saved	A última imagem ainda está sendo salva
+browser/devtools/mod.rs	Open a page first	Abra uma página primeiro
+browser/devtools/mod.rs	Expected a web address	Era esperado um endereço da web
+browser/devtools/mod.rs	Only HTTP and HTTPS are supported	Só HTTP e HTTPS são aceitos
+browser/devtools/mod.rs	Use :scroll followed by a number of pixels	Use :scroll seguido de um número de pixels
+browser/devtools/mod.rs	Unknown command. Type :help	Comando desconhecido. Digite :help
+browser/devtools/mod.rs	Viewport too small	Área da página pequena demais
+browser/devtools/mod.rs	Cannot capture this viewport	Não foi possível capturar a página
+# browser/devtools/view.rs
+browser/devtools/view.rs	Local AI	IA local
+browser/devtools/view.rs	Clear	Limpar
+browser/devtools/view.rs	- Detach result	- Retirar saída
+browser/devtools/view.rs	+ Attach result	+ Anexar saída
+browser/devtools/view.rs	Stop	Parar
+browser/devtools/view.rs	Review command >	Revisar comando >
+browser/devtools/view.rs	Inspect	Inspetor
+browser/devtools/view.rs	Shot	Foto
+browser/devtools/view.rs	Copy result	Copiar saída
+browser/devtools/view.rs	All	Tudo
+browser/devtools/view.rs	Warn	Aviso
+browser/devtools/view.rs	Error	Erro
+browser/devtools/view.rs	Resume	Retomar
+browser/devtools/view.rs	Pause	Pausar
+browser/devtools/view.rs	PICK AN ELEMENT	ESCOLHA UM ELEMENTO
+browser/devtools/view.rs	Click the page to inspect a box.	Clique na página para inspecionar.
+browser/devtools/view.rs	Esc cancels	Esc cancela
+browser/devtools/view.rs	LOCAL CHAT	CHAT LOCAL
+browser/devtools/view.rs	Ask about a layout or a script.	Pergunte sobre layout ou script.
+browser/devtools/view.rs	Review each command before it runs.	Revise cada comando antes de rodar.
+browser/devtools/view.rs	Attach a result to share it with chat.	Anexe uma saída para enviar ao chat.
+browser/devtools/view.rs	QUICK START	COMECE AQUI
+browser/devtools/view.rs	No matching messages	Nenhuma mensagem desse tipo
+browser/devtools/view.rs	Ask local model	Pergunte ao modelo local
+browser/devtools/view.rs	JavaScript or :help	JavaScript ou :help
+browser/devtools/view.rs	Send	Envie
+browser/devtools/view.rs	Run	Rode
+browser/devtools/view.rs	Thinking…	Pensando…
+browser/devtools/view.rs	Logging paused	Registro pausado
+browser/devtools/view.rs	Copied	Copiado
+browser/devtools/view.rs	Click row to copy	Copia ao clicar
+browser/devtools/view.rs	Evaluate JavaScript	Executar JavaScript
+browser/devtools/view.rs	Box and computed CSS	Caixa e CSS calculado
+browser/devtools/view.rs	Find wide elements	Achar itens largos
+browser/devtools/view.rs	All commands	Todos os comandos
+browser/devtools/view.rs	No host	Sem site
+browser/devtools/view.rs	Stopped	Parado
+browser/devtools/view.rs	Review before running\n{command}	Revise antes de rodar\n{command}
+# browser/extension_installs.rs
+browser/extension_installs.rs	Add	Adicionar
+browser/extension_installs.rs	Cancel	Cancelar
+browser/extension_installs.rs	Remove	Remover
+browser/extension_installs.rs	The choice could not be forgotten	Não foi possível esquecer a escolha
+browser/extension_installs.rs	Extensions	Extensões
+browser/extension_installs.rs	The extension was not added	A extensão não foi adicionada
+browser/extension_installs.rs	on	ativada
+browser/extension_installs.rs	off	desativada
+browser/extension_installs.rs	The extension could not be turned {what}	A extensão não pôde ser {what}
+browser/extension_installs.rs	Remove {name}?	Remover {name}?
+browser/extension_installs.rs	Its settings and everything it has saved here are deleted too.	As configurações dela e tudo o que ela guardou aqui também serão excluídos.
+browser/extension_installs.rs	The extension could not be removed	A extensão não pôde ser removida
+# browser/extension_moves.rs
+browser/extension_moves.rs	another browser	outro navegador
+browser/extension_moves.rs	Moved, with everything it had saved.	Movida, com tudo o que tinha guardado.
+browser/extension_moves.rs	Moved. One saved item could not be brought over.	Movida. Um item guardado não pôde ser trazido.
+browser/extension_moves.rs	Moved. {many} saved items could not be brought over.	Movida. {many} itens guardados não puderam ser trazidos.
+browser/extension_moves.rs	An extension could not be moved here	Uma extensão não pôde ser movida para cá
+# browser/extension_panels.rs
+browser/extension_panels.rs	Close side panel	Fechar painel lateral
+browser/extension_panels.rs	Open side panel	Abrir painel lateral
+browser/extension_panels.rs	Options	Opções
+browser/extension_panels.rs	Turn off	Desativar
+browser/extension_panels.rs	Remove…	Remover…
+browser/extension_panels.rs	Sanderling	Navegador
+browser/extension_panels.rs	Allow {name} to do more?	Dar mais permissões a {name}?
+browser/extension_panels.rs	Allow	Permitir
+browser/extension_panels.rs	Don't allow	Não permitir
+# browser/importing.rs
+browser/importing.rs	Sign-ins: {error}	Logins: {error}
+browser/importing.rs	History: nothing that was not here already.	Histórico: nada que já não estivesse aqui.
+browser/importing.rs	History: 1 page added.	Histórico: 1 página adicionada.
+browser/importing.rs	History: {added} pages added.	Histórico: {added} páginas adicionadas.
+browser/importing.rs	History: could not be read. {error}	Histórico: não foi possível ler. {error}
+browser/importing.rs	Bookmarks: none found.	Favoritos: nenhum encontrado.
+browser/importing.rs	Bookmarks: all of them were here already.	Favoritos: todos já estavam aqui.
+browser/importing.rs	Bookmarks: 1 added.	Favoritos: 1 adicionado.
+browser/importing.rs	Bookmarks: {added} added.	Favoritos: {added} adicionados.
+browser/importing.rs	search engine	mecanismo de pesquisa
+browser/importing.rs	start pages	páginas iniciais
+browser/importing.rs	downloads folder	pasta de downloads
+browser/importing.rs	zoom of new pages	zoom das novas páginas
+browser/importing.rs	Settings: nothing that differs from Sanderling's.	Configurações: nada diferente das deste navegador.
+browser/importing.rs	Settings: {}.	Configurações: {}.
+browser/importing.rs	Sign-ins: cookies of {}. Reload pages that are open. Some sites, Google and \⏎             YouTube among them, will ask you to sign in again.	Logins: cookies de {}. Recarregue as páginas abertas. Alguns sites, como Google e YouTube, vão pedir para você entrar de novo.
+# browser/main_menu.rs
+browser/main_menu.rs	New window (Ctrl+N)	Nova janela (Ctrl+N)
+browser/main_menu.rs	New private window (Ctrl+Shift+N)	Nova janela privada (Ctrl+Shift+N)
+browser/main_menu.rs	History	Histórico
+browser/main_menu.rs	Import from Brave or Chrome…	Importar do Brave ou Chrome…
+browser/main_menu.rs	Find on page (Ctrl+F)	Localizar na página (Ctrl+F)
+browser/main_menu.rs	Save page as… (Ctrl+S)	Salvar página como… (Ctrl+S)
+browser/main_menu.rs	Print or save as PDF (Ctrl+P)	Imprimir ou salvar em PDF (Ctrl+P)
+browser/main_menu.rs	Full screen (F11)	Tela cheia (F11)
+browser/main_menu.rs	Settings (Ctrl+,)	Configurações (Ctrl+,)
+browser/main_menu.rs	Extensions	Extensões
+# browser/pop_ups.rs
+browser/pop_ups.rs	Pop-up blocked: {}	Pop-up bloqueado: {}
+browser/pop_ups.rs	Open	Abrir
+browser/pop_ups.rs	Pop-up blocked	Pop-up bloqueado
+browser/pop_ups.rs	{} pop-ups blocked	{} pop-ups bloqueados
+browser/pop_ups.rs	Always allow here	Sempre permitir aqui
+browser/pop_ups.rs	1 pop-up blocked on this page	1 pop-up bloqueado nesta página
+browser/pop_ups.rs	{count} pop-ups blocked on this page	{count} pop-ups bloqueados nesta página
+browser/pop_ups.rs	Open {}	Abrir {}
+browser/pop_ups.rs	Allow pop-ups on {site}	Permitir pop-ups em {site}
+browser/pop_ups.rs	Block pop-ups	Bloquear pop-ups
+# browser/print_page.rs
+browser/print_page.rs	Preparing the page…	Preparando a página…
+browser/print_page.rs	The page has gone.	A página não está mais aberta.
+browser/print_page.rs	This page cannot be printed.	Não é possível imprimir esta página.
+browser/print_page.rs	PDF file	Arquivo PDF
+browser/print_page.rs	Portrait	Retrato
+browser/print_page.rs	Landscape	Paisagem
+browser/print_page.rs	Pages go from 1 to {count}, such as 1-3, 5.	As páginas vão de 1 a {count}. Exemplo: 1-3, 5.
+browser/print_page.rs	Not printed. {error}	Não foi impresso. {error}
+browser/print_page.rs	This page cannot be drawn: {error}	Não foi possível desenhar esta página: {error}
+browser/print_page.rs	Page {} of {}…	Página {} de {}…
+# print_window.rs
+print_window.rs	Print to	Destino
+print_window.rs	Paper	Papel
+print_window.rs	Layout	Orientação
+print_window.rs	Copies	Cópias
+print_window.rs	PDF file	Arquivo PDF
+print_window.rs	Landscape	Paisagem
+print_window.rs	Portrait	Retrato
+print_window.rs	{} of {count}	{} de {count}
+print_window.rs	Print	Imprimir
+print_window.rs	Pages	Páginas
+print_window.rs	All, or 1-3, 5	Todas, ou 1-3, 5
+print_window.rs	Backgrounds	Gráficos de fundo
+print_window.rs	Cancel	Cancelar
+print_window.rs	Save	Salvar
+# printing.rs
+printing.rs	Letter	Carta
+printing.rs	Legal	Ofício
+# printing/printers.rs
+printing/printers.rs	The printer does not answer	A impressora não responde
+printing/printers.rs	The printer does not start	A impressora não começa a imprimir
+printing/printers.rs	The printer has stopped	A impressora parou
+printing/printers.rs	The printer cannot draw this page	A impressora não consegue imprimir esta página
+# browser/protected_video.rs
+browser/protected_video.rs	Watch in {name} player window	Assistir em uma janela do {name}
+browser/protected_video.rs	Playback needs Chrome or Edge	O vídeo precisa do Chrome ou Edge
+browser/protected_video.rs	Could not open the player window	Não foi possível abrir a janela do vídeo
+# browser/reporting.rs
+browser/reporting.rs	System: {} ({})	Sistema: {} ({})
+browser/reporting.rs	Errors: none	Erros: nenhum
+browser/reporting.rs	Error: {error}	Erro: {error}
+browser/reporting.rs	What happened?\r\n\r\n\r\nWhat did you expect?\r\n\r\n\r\n	O que aconteceu?\r\n\r\n\r\nO que você esperava?\r\n\r\n\r\n
+browser/reporting.rs	Page: {page}\r\n	Página: {page}\r\n
+browser/reporting.rs	Problem with {NAME}	Problema com o {NAME}
+browser/reporting.rs	Only you can send this. It says:	Só você pode enviar isto. O texto diz:
+browser/reporting.rs	Write an email with it	Escrever um e-mail com isto
+browser/reporting.rs	Write one that also names this page	Escrever um que também cite esta página
+browser/reporting.rs	Copy it	Copiar
+browser/reporting.rs	To {ADDRESS}	Para {ADDRESS}
+# browser/saving.rs
+browser/saving.rs	This image could not be copied	Não foi possível copiar esta imagem
+# browser/settings_page.rs
+browser/settings_page.rs	The tab has closed.	A aba foi fechada.
+browser/settings_page.rs	Not everything could be deleted. Close the site's tabs and try again.	Não foi possível excluir tudo. Feche as abas do site e tente de novo.
+browser/settings_page.rs	This is not an address.	Isto não é um endereço.
+browser/settings_page.rs	This is not the address of a site.	Isto não é o endereço de um site.
+# settings_page/mod.rs
+settings_page/mod.rs	only the browser opens its own pages	só o navegador abre as próprias páginas
+# browser/starting.rs
+browser/starting.rs	Open in new tab	Abrir em nova aba
+browser/starting.rs	Remove from history	Remover do histórico
+# browser/suggesting.rs
+browser/suggesting.rs	Search	Pesquisar
+browser/suggesting.rs	Go to this site	Ir para este site
+browser/suggesting.rs	Go to this address	Ir para este endereço
+browser/suggesting.rs	Stop keeping history	Parar de guardar o histórico
+browser/suggesting.rs	Keep history again	Voltar a guardar o histórico
+browser/suggesting.rs	Clear the last hour	Limpar a última hora
+browser/suggesting.rs	Clear the last 24 hours	Limpar as últimas 24 horas
+browser/suggesting.rs	Clear all history	Limpar todo o histórico
+browser/suggesting.rs	Cookies and other site data…	Cookies e outros dados de sites…
+# browser/tab_menu.rs
+browser/tab_menu.rs	New tab (Ctrl+T)	Nova aba (Ctrl+T)
+browser/tab_menu.rs	New window (Ctrl+N)	Nova janela (Ctrl+N)
+browser/tab_menu.rs	New private window (Ctrl+Shift+N)	Nova janela privada (Ctrl+Shift+N)
+browser/tab_menu.rs	Reload	Recarregar
+browser/tab_menu.rs	Duplicate	Duplicar
+browser/tab_menu.rs	Unpin	Desafixar
+browser/tab_menu.rs	Pin	Fixar
+browser/tab_menu.rs	Move to new window	Mover para nova janela
+browser/tab_menu.rs	Move to window with “{}”	Mover para a janela com “{}”
+browser/tab_menu.rs	Close (Ctrl+W)	Fechar (Ctrl+W)
+browser/tab_menu.rs	Close others	Fechar outras
+browser/tab_menu.rs	Close those below	Fechar abas abaixo
+browser/tab_menu.rs	Close those to the right	Fechar abas à direita
+browser/tab_menu.rs	Reopen closed window (Ctrl+Shift+T)	Reabrir janela fechada (Ctrl+Shift+T)
+browser/tab_menu.rs	Reopen closed tab (Ctrl+Shift+T)	Reabrir aba fechada (Ctrl+Shift+T)
+browser/tab_menu.rs	Reopen tabs of last time (Ctrl+Shift+T)	Reabrir abas da última vez (Ctrl+Shift+T)
+browser/tab_menu.rs	Show tabs at the top (Ctrl+Shift+,)	Mostrar abas no topo (Ctrl+Shift+,)
+browser/tab_menu.rs	Show tabs at the side (Ctrl+Shift+,)	Mostrar abas na lateral (Ctrl+Shift+,)
+browser/tab_menu.rs	Start without the tabs of last time	Iniciar sem as abas da última vez
+browser/tab_menu.rs	Always start with the tabs of last time	Sempre iniciar com as últimas abas
+browser/tab_menu.rs	Ctrl+Tab goes to the last used tab	Ctrl+Tab vai para a última aba usada
+browser/tab_menu.rs	Ctrl+Tab goes through tabs in order	Ctrl+Tab percorre as abas em ordem
+browser/tab_menu.rs	Sanderling was not closed properly.	O navegador não foi fechado corretamente.
+browser/tab_menu.rs	Reopen tabs	Reabrir abas
+# browser/updating.rs
+browser/updating.rs	{NAME} could not start again: {error}	O {NAME} não conseguiu reiniciar: {error}
+browser/updating.rs	Normal windows take care of updates	As janelas normais cuidam das atualizações
+browser/updating.rs	This copy does not update itself	Esta cópia não se atualiza sozinha
+browser/updating.rs	No news about updates for 30 days	Sem notícias de atualizações há 30 dias
+browser/updating.rs	Please get it from sanderlingbrowser.com	Baixe a versão nova no site do navegador
+browser/updating.rs	Restart once the downloads are done	Reinicie quando os downloads terminarem
+browser/updating.rs	Restart now, with the same tabs	Reiniciar agora, com as mesmas abas
+browser/updating.rs	Check for updates now	Procurar atualizações agora
+browser/updating.rs	Turn off automatic updates	Desativar atualizações automáticas
+browser/updating.rs	Turn on automatic updates	Ativar atualizações automáticas
+browser/updating.rs	{NAME} {version} is ready	{NAME} {version} está pronto
+browser/updating.rs	Looking for a new version…	Procurando uma nova versão…
+browser/updating.rs	Getting {NAME} {version}…	Baixando {NAME} {version}…
+browser/updating.rs	Could not look for a new version	Não foi possível procurar uma nova versão
+# browser.rs
+browser.rs	 (private)	 (privada)
+browser.rs	could not make {}: {error}	não foi possível criar {}: {error}
+browser.rs	there is no folder for Sanderling's files	não há uma pasta para os arquivos do navegador
+# main.rs
+main.rs	could not set up secure connections	não foi possível preparar conexões seguras
+# running.rs
+running.rs	could not use {}: {error}	não foi possível usar {}: {error}
+running.rs	it is already running, but does not answer	o navegador já está aberto, mas não responde
+# drawing.rs
+drawing.rs	could not set up drawing for the window, because the graphics driver does not \⏎                 start. If the system was updated, restarting the computer may help	não foi possível desenhar a janela, porque o driver de vídeo não inicia. Se o sistema foi atualizado, reiniciar o computador pode ajudar
+drawing.rs	could not set up drawing for the window: {}	não foi possível desenhar a janela: {}
+# default_browser.rs
+default_browser.rs	This copy of Sanderling is not installed.	Esta cópia do navegador não está instalada.
+default_browser.rs	Windows did not open its settings: {error}	O Windows não abriu as configurações: {error}
+default_browser.rs	The system did not take Sanderling as the default browser.	O sistema não aceitou este navegador como padrão.
+default_browser.rs	Choose Sanderling in the settings of the system.	Escolha este navegador nas configurações do sistema.
+# download_list.rs
+download_list.rs	No downloads	Nenhum download
+download_list.rs	Clear list	Limpar lista
+download_list.rs	{} of {}	{} de {}
+download_list.rs	Add extension	Adicionar extensão
+download_list.rs	Show in folder	Mostrar na pasta
+download_list.rs	Stopped	Interrompido
+download_list.rs	Failed: {error}	Falhou: {error}
+# downloads.rs
+downloads.rs	The disk is full	O disco está cheio
+downloads.rs	The folder cannot be written to	Não é possível gravar na pasta
+downloads.rs	The page saves too much. Click there again	A página salva demais. Clique nela de novo
+downloads.rs	The server answered with error {status}	O servidor respondeu com o erro {status}
+# extensions/downloads.rs
+extensions/downloads.rs	The connection broke off	A conexão caiu
+# editor.rs
+editor.rs	Address	Endereço
+editor.rs	Folder	Pasta
+editor.rs	Name	Nome
+editor.rs	Done	Concluir
+editor.rs	Remove	Remover
+editor.rs	Cancel	Cancelar
+# files.rs
+files.rs	Files that the page asks for	Arquivos que a página pede
+files.rs	All files	Todos os arquivos
+# full_screen_note.rs
+full_screen_note.rs	This page	Esta página
+full_screen_note.rs	{site} fills the screen. Press Esc to leave.	{site} está em tela cheia. Pressione Esc para sair.
+# import_dialog.rs
+import_dialog.rs	There is no Brave or Chrome on this computer to import from.	Não há Brave nem Chrome neste computador para importar.
+import_dialog.rs	Import	Importar
+import_dialog.rs	Done	Concluir
+import_dialog.rs	Import from {browser}	Importar do {browser}
+import_dialog.rs	Bookmarks (none found)	Favoritos (nenhum encontrado)
+import_dialog.rs	Bookmarks ({count})	Favoritos ({count})
+import_dialog.rs	Settings (search engine, start pages, downloads, zoom)	Configurações (pesquisa, páginas iniciais, downloads, zoom)
+import_dialog.rs	History, to find pages again from the address bar	Histórico, para achar páginas pela barra de endereço
+import_dialog.rs	Stay signed in to sites	Continuar conectado aos sites
+import_dialog.rs	This takes a few clicks in {browser}. This is a preview, so a harmful page \⏎                     that breaks out of it could use your sign-ins. Google and YouTube need a \⏎                     new sign-in, as they tie it to the browser.	Isso exige alguns cliques no {browser}. Esta é uma versão de teste, então uma página maliciosa que escape do navegador poderia usar seus logins. No Google e no YouTube é preciso entrar de novo, porque eles prendem o login ao navegador.
+import_dialog.rs	Not now	Agora não
+import_dialog.rs	Stay signed in: three steps in {name}	Continuar conectado: três passos no {name}
+import_dialog.rs	Only {name} can read its sign-ins. A small extension hands them to Sanderling \⏎                 on this computer, and then removes itself.	Só o {name} pode ler os logins dele. Uma pequena extensão os passa para este navegador, neste computador, e depois se remove sozinha.
+import_dialog.rs	1. Open {name} and go to {}. The first button opens it and copies that address.	1. Abra o {name} e vá para {}. O primeiro botão abre o navegador e copia esse endereço.
+import_dialog.rs	2. Switch on “Developer mode” there.	2. Ative o “Modo do desenvolvedor” lá.
+import_dialog.rs	3. Click “Load unpacked” and choose the folder below. The second button copies it.	3. Clique em “Carregar sem compactação” e escolha a pasta abaixo. O segundo botão copia o caminho.
+import_dialog.rs	Waiting for {name}…	Aguardando o {name}…
+import_dialog.rs	Open {name}	Abrir {name}
+import_dialog.rs	Copy folder	Copiar pasta
+import_dialog.rs	Cancel	Cancelar
+# import/sign_ins.rs
+import/sign_ins.rs	could not write {}: {error}	não foi possível gravar {}: {error}
+# import/helper/manifest.json
+import/helper/manifest.json	"Move sign-ins to Sanderling"	"Passar logins para o outro navegador"
+import/helper/manifest.json	"Hands your cookies to Sanderling on this computer, once, and then removes itself."	"Passa seus cookies para o outro navegador neste computador, uma vez, e depois se remove sozinha."
+# import/helper/background.js
+import/helper/background.js	"Could not reach Sanderling. Open the import there, then click here to try again."	"Não foi possível falar com o outro navegador. Abra a importação nele e clique aqui para tentar de novo."
+# mac.rs
+mac.rs	Window	Janela
+mac.rs	Minimize	Minimizar
+mac.rs	Enter Full Screen	Entrar em tela cheia
+# no_sandbox.rs
+no_sandbox.rs	Web pages cannot open safely here	As páginas não podem abrir com segurança aqui
+no_sandbox.rs	Pages run in a sandbox, so that a harmful one cannot reach your files.	As páginas rodam em uma sandbox, para que uma maliciosa não alcance seus arquivos.
+no_sandbox.rs	This system did not allow it: {reason}.	Este sistema não permitiu: {reason}.
+no_sandbox.rs	To open pages without it, which is less safe, close Sanderling and put	Para abrir páginas sem ela, o que é menos seguro, feche o navegador e coloque
+no_sandbox.rs	\"sandbox\": false into {settings}	\"sandbox\": false em {settings}
+# overlay.rs
+overlay.rs	Save link as…	Salvar link como…
+overlay.rs	Save image as…	Salvar imagem como…
+overlay.rs	Copy image	Copiar imagem
+overlay.rs	Save video as…	Salvar vídeo como…
+overlay.rs	Save video as… (a stream, not a file)	Salvar vídeo como… (é transmissão, não arquivo)
+overlay.rs	Copy video link	Copiar link do vídeo
+overlay.rs	Save audio as…	Salvar áudio como…
+overlay.rs	Copy audio link	Copiar link do áudio
+overlay.rs	Save page as…	Salvar página como…
+overlay.rs	Open link in new window	Abrir link em nova janela
+overlay.rs	Open link in private window	Abrir link em janela privada
+overlay.rs	Inspect element	Inspecionar elemento
+overlay.rs	Cancel	Cancelar
+overlay.rs	Open link in new tab	Abrir link em nova aba
+overlay.rs	Open image in new tab	Abrir imagem em nova aba
+overlay.rs	Copy link	Copiar link
+overlay.rs	Copy image link	Copiar link da imagem
+overlay.rs	{site} says	{site} diz
+# page_note.rs
+page_note.rs	Private window	Janela privada
+page_note.rs	Sanderling forgets the history, cookies and site data of private windows	O navegador esquece o histórico, os cookies e os dados das janelas privadas
+page_note.rs	when you close the last one. Extensions are off here.	quando você fecha a última. As extensões ficam desativadas aqui.
+page_note.rs	Files you download and bookmarks you add stay.	Os arquivos que você baixar e os favoritos que adicionar continuam.
+page_note.rs	Sites, your employer or school and your provider can still see your visits.	Sites, seu trabalho ou escola e seu provedor ainda podem ver suas visitas.
+# saving/mod.rs
+saving/mod.rs	Page	Página
+# side.rs
+side.rs	New tab	Nova aba
+# sign_in.rs
+sign_in.rs	Name	Nome
+sign_in.rs	Password	Senha
+sign_in.rs	Sign in	Entrar
+sign_in.rs	Cancel	Cancelar
+sign_in.rs	Sign in to the proxy {site}	Entrar no proxy {site}
+sign_in.rs	Sign in to {site}	Entrar em {site}
+sign_in.rs	Others on the network can read what you send: no encryption.	Sem criptografia: outros na rede podem ler o que você envia.
+# start_page/mod.rs
+start_page/mod.rs	Early preview: not for banking, passwords or anything private yet.	Versão de teste: ainda não use para banco, senhas ou dados privados.
+start_page/mod.rs	Bring your bookmarks	Traga seus favoritos
+start_page/mod.rs	Import them from Brave or	Importe do Brave ou do
+start_page/mod.rs	Chrome, with your history.	Chrome, com o histórico.
+start_page/mod.rs	Ads are already blocked	Anúncios já bloqueados
+start_page/mod.rs	The shield at the top right	O escudo no alto, à direita,
+start_page/mod.rs	allows them where you like.	libera onde você quiser.
+start_page/mod.rs	Tabs at the side	Abas na lateral
+start_page/mod.rs	Move your tabs into a list.	Mostre as abas em uma lista.
+start_page/mod.rs	Click again to move them back.	Clique de novo para voltar.
+# strip.rs
+strip.rs	To keep a page here, click the star in the address bar. To import from Brave or Chrome, click here.	Para guardar uma página aqui, clique na estrela da barra de endereço. Para importar do Brave ou Chrome, clique aqui.
+strip.rs	To keep a page here, click the star in the address bar.	Para guardar uma página aqui, clique na estrela da barra de endereço.
+strip.rs	Update	Atualizar
+strip.rs	Security update	Atualizar já
+strip.rs	No updates	Sem atualizar
+strip.rs	Search or type an address (private window)	Pesquise ou digite um endereço (janela privada)
+strip.rs	Search or type an address	Pesquise ou digite um endereço
+# tabs.rs
+tabs.rs	This page	Esta página
+tabs.rs	This page crashed. Reload it to try again.	Esta página travou. Recarregue para tentar de novo.
+tabs.rs	New tab	Nova aba
+# ad_block/youtube.js
+ad_block/youtube.js	"Ad skipped. YouTube starts the video in a few seconds."	"Anúncio pulado. O YouTube começa o vídeo em alguns segundos."
+# browser/devtools/inspect.js
+browser/devtools/inspect.js	'No matching element'	'Nenhum elemento encontrado'
+browser/devtools/inspect.js	'  (first of '	'  (1º de '
+browser/devtools/inspect.js	'Size        '	'Tamanho     '
+browser/devtools/inspect.js	'Origin      '	'Origem      '
+browser/devtools/inspect.js	'Margin      '	'Margem      '
+browser/devtools/inspect.js	'Text        '	'Texto       '
+browser/devtools/inspect.js	'Background  '	'Fundo       '
+browser/devtools/inspect.js	'Font        '	'Fonte       '
+# browser/devtools/overflow.js
+browser/devtools/overflow.js	'Horizontal overflow  +'	'Overflow horizontal  +'
+browser/devtools/overflow.js	'No horizontal overflow'	'Sem overflow horizontal'
+browser/devtools/overflow.js	'Viewport    '	'Área visível  '
+browser/devtools/overflow.js	'Page width  '	'Largura total '
+browser/devtools/overflow.js	' px wide'	' px de largura'
+browser/devtools/overflow.js	'Showing the first 20 boxes'	'Mostrando as primeiras 20 caixas'
+# extensions/companions.rs
+extensions/companions.rs	It wants to start a program on this computer and exchange messages with it:\n{}	Ela quer abrir um programa neste computador e trocar mensagens com ele:\n{}
+extensions/companions.rs	\nThis copy of {} is not signed by its maker. Allow it only if you trust where \⏎                 it is from.	\nEsta cópia de {} não é assinada por quem a criou. Permita só se confiar na origem dela.
+# extensions/library.rs
+extensions/library.rs	{LIST} is damaged: {error}	{LIST} está danificado: {error}
+extensions/library.rs	{LIST} cannot be read: {error}	Não foi possível ler {LIST}: {error}
+extensions/library.rs	The list of extensions could not be saved: {error}	Não foi possível salvar a lista de extensões: {error}
+extensions/library.rs	The extension could not be saved: {error}	Não foi possível salvar a extensão: {error}
+extensions/library.rs	The extension has a fault: {error}	A extensão tem um defeito: {error}
+extensions/library.rs	There is no extension.	Não há extensão.
+extensions/library.rs	{name} is still being moved here.	{name} ainda está sendo movida para cá.
+extensions/library.rs	{name} is there already, in a folder. Delete that folder first.	{name} já está aqui, em uma pasta. Exclua essa pasta primeiro.
+extensions/library.rs	{name} is there already, signed by its maker, and this file is not signed. \⏎                 Remove the other one first.	{name} já está aqui, assinada por quem a criou, e este arquivo não é assinado. Remova a outra primeiro.
+extensions/library.rs	It asks for no special permissions.	Ela não pede permissões especiais.
+extensions/library.rs	It can {wish}.	Ela pode {wish}.
+extensions/library.rs	It can:\n• {}	Ela pode:\n• {}
+extensions/library.rs	\nSanderling does not have all it needs yet: {parts}.	\nO navegador ainda não tem tudo de que ela precisa: {parts}.
+extensions/library.rs	\nThe file is not signed. Add it only if you trust where it is from.	\nO arquivo não é assinado. Adicione só se confiar na origem dele.
+extensions/library.rs	Replace {name} with version {version}?	Substituir {name} pela versão {version}?
+extensions/library.rs	Add {name}?	Adicionar {name}?
+extensions/library.rs	this extension	esta extensão
+extensions/library.rs	There is no such extension.	Essa extensão não existe.
+extensions/library.rs	It is still being moved here.	Ela ainda está sendo movida para cá.
+extensions/library.rs	This extension is in a folder that you have copied. Delete that.	Esta extensão está em uma pasta que você copiou. Exclua essa pasta.
+extensions/library.rs	{} is there twice	{} está aqui duas vezes
+extensions/library.rs	Old data of the extension could not be deleted: {error}	Não foi possível excluir dados antigos da extensão: {error}
+extensions/library.rs	Moved from {from}	Movida do {from}
+extensions/library.rs	From a file signed by its maker	De um arquivo assinado por quem a criou
+extensions/library.rs	From a file that is not signed	De um arquivo não assinado
+extensions/library.rs	From the folder {}	Da pasta {}
+extensions/library.rs	An extension that does not load	Uma extensão que não carrega
+extensions/library.rs	an extension without a name	uma extensão sem nome
+# extensions/manifest.rs
+extensions/manifest.rs	controlling pages as a developer tool	controlar páginas como ferramenta de desenvolvedor
+extensions/manifest.rs	recording the screen	gravar a tela
+extensions/manifest.rs	developer tools	ferramentas do desenvolvedor
+extensions/manifest.rs	messages from websites	mensagens de sites
+extensions/manifest.rs	your browsing history	seu histórico de navegação
+extensions/manifest.rs	signing in through the browser	entrar em contas pelo navegador
+extensions/manifest.rs	words of its own in the address bar	palavras próprias na barra de endereço
+extensions/manifest.rs	recording a tab	gravar uma aba
+extensions/manifest.rs	only manifest versions 2 and 3 are supported	só as versões 2 e 3 do manifesto são aceitas
+extensions/manifest.rs	this file is outside the extension's folder	este arquivo está fora da pasta da extensão
+extensions/manifest.rs	{locale} is not a locale	{locale} não é um idioma válido
+# extensions/menus.rs
+extensions/menus.rs	the extension's menus cannot be read: {error}	não foi possível ler os menus da extensão: {error}
+# extensions/rulesets.rs
+extensions/rulesets.rs	the extension's rules cannot be read: {error}	não foi possível ler as regras da extensão: {error}
+# extensions/scripting.rs
+extensions/scripting.rs	the extension's scripts cannot be read: {error}	não foi possível ler os scripts da extensão: {error}
+# extensions/session.rs
+extensions/session.rs	the extension's saved state cannot be read: {error}	não foi possível ler o estado salvo da extensão: {error}
+# extensions/mod.rs
+extensions/mod.rs	{} is already loaded	{} já está carregada
+# extensions/protocol.rs
+extensions/protocol.rs	the extension has no such file	a extensão não tem esse arquivo
+extensions/protocol.rs	this extension is not loaded	esta extensão não está carregada
+extensions/protocol.rs	web pages may not load this file	páginas da web não podem carregar este arquivo
+# extensions/moving/mod.rs
+extensions/moving/mod.rs	The other browser is using its files. Close it and try again.	O outro navegador está usando os arquivos dele. Feche-o e tente de novo.
+extensions/moving/mod.rs	A file could not be read or written: {error}	Não foi possível ler ou gravar um arquivo: {error}
+extensions/moving/mod.rs	Its saved data could not be read: {what}	Não foi possível ler os dados guardados dela: {what}
+extensions/moving/mod.rs	It does not work here: {error}.	Não funciona aqui: {error}.
+extensions/moving/mod.rs	The other browser has blocked it because it is harmful.	O outro navegador a bloqueou porque é maliciosa.
+extensions/moving/mod.rs	The other browser does not run it any more. It works here.	O outro navegador não a executa mais. Aqui ela funciona.
+extensions/moving/mod.rs	It is switched off there, and stays off here.	Está desativada lá e continua desativada aqui.
+extensions/moving/mod.rs	The other browser has switched it off.	O outro navegador a desativou.
+extensions/moving/mod.rs	It may only use some sites there. Here it can use all that it asks for.	Lá ela só pode usar alguns sites. Aqui pode usar todos os que pedir.
+extensions/moving/mod.rs	Will not work here yet: {}.	Ainda não funciona aqui: {}.
+extensions/moving/mod.rs	the extension is not there any more	a extensão não está mais lá
+extensions/moving/mod.rs	the extension has too many files	a extensão tem arquivos demais
+extensions/moving/mod.rs	a value is too large	um valor é grande demais
+extensions/moving/mod.rs	Its saved data could not be put into place: {error}	Não foi possível colocar os dados guardados dela no lugar: {error}
+extensions/moving/mod.rs	it took too long	demorou demais
+extensions/moving/mod.rs	What it has saved could not be brought over: {error}. Nothing was changed there.	Não foi possível trazer o que ela guardou: {error}. Nada foi alterado lá.
+# extensions/moving/indexed_db.rs
+extensions/moving/indexed_db.rs	the database is damaged: {what}	o banco de dados está danificado: {what}
+extensions/moving/indexed_db.rs	a value is missing	falta um valor
+extensions/moving/indexed_db.rs	a value cannot be unpacked	um valor não pode ser descompactado
+extensions/moving/indexed_db.rs	something ends too early	algo termina antes da hora
+extensions/moving/indexed_db.rs	a number does not end	um número não termina
+extensions/moving/indexed_db.rs	a length is too large	um tamanho é grande demais
+extensions/moving/indexed_db.rs	a key has an unknown kind	uma chave é de tipo desconhecido
+extensions/moving/indexed_db.rs	a key path has an unknown kind	um caminho de chave é de tipo desconhecido
+extensions/moving/indexed_db.rs	a blob has an unknown kind	um blob é de tipo desconhecido
+extensions/moving/indexed_db.rs	a value is packed in an unknown way	um valor foi compactado de um jeito desconhecido
+extensions/moving/indexed_db.rs	a key goes on	uma chave continua além do fim
+extensions/moving/indexed_db.rs	a key has an unknown part	uma chave tem uma parte desconhecida
+# extensions/moving/page.js
+extensions/moving/page.js	"a database is in use"	"um banco de dados está em uso"
+extensions/moving/page.js	"a database gave up"	"um banco de dados desistiu"
+# extensions/package.rs
+extensions/package.rs	This file is not an extension.	Este arquivo não é uma extensão.
+extensions/package.rs	The file is damaged.	O arquivo está danificado.
+extensions/package.rs	The file could not be read: {error}	Não foi possível ler o arquivo: {error}
+extensions/package.rs	The file is too large.	O arquivo é grande demais.
+extensions/package.rs	This package has an old format. Look for a newer one.	Este pacote está em um formato antigo. Procure um mais novo.
+extensions/package.rs	There is no manifest.json in this file, so it is not an extension.	Não há manifest.json neste arquivo, então não é uma extensão.
+extensions/package.rs	The extension is too large.	A extensão é grande demais.
+extensions/package.rs	The extension could not be saved: {error}	Não foi possível salvar a extensão: {error}
+extensions/package.rs	The file is damaged, or someone has changed it.	O arquivo está danificado ou alguém o alterou.
+extensions/package.rs	The file is not signed by the extension's own maker.	O arquivo não é assinado por quem criou a extensão.
+extensions/package.rs	The file is locked with a password.	O arquivo é protegido por senha.
+extensions/package.rs	The file is packed in a way that Sanderling does not know.	O arquivo foi compactado de um jeito que o navegador não conhece.
+extensions/package.rs	A file in it has a name that is not allowed: {name}	Um arquivo dentro dele tem um nome não permitido: {name}
+# extensions/permissions.rs
+extensions/permissions.rs	It wants to {wish}.	Ela quer {wish}.
+extensions/permissions.rs	It wants to:\n• {}	Ela quer:\n• {}
+extensions/permissions.rs	read the icons of websites you have visited	ler os ícones dos sites que você visitou
+extensions/permissions.rs	read your browsing history	ler seu histórico de navegação
+extensions/permissions.rs	read and change your browsing history	ler e alterar seu histórico de navegação
+extensions/permissions.rs	read and change everything on all websites	ler e alterar tudo em todos os sites
+extensions/permissions.rs	 and {more} more	 e mais {more}
+extensions/permissions.rs	read and change everything on {names}	ler e alterar tudo em {names}
+extensions/permissions.rs	read and change your bookmarks	ler e alterar seus favoritos
+extensions/permissions.rs	read what you copy	ler o que você copia
+extensions/permissions.rs	change what you have copied	alterar o que você copiou
+extensions/permissions.rs	read and change cookies of the websites that it may use	ler e alterar cookies dos sites que pode usar
+extensions/permissions.rs	block content on any page	bloquear conteúdo em qualquer página
+extensions/permissions.rs	manage your downloads	gerenciar seus downloads
+extensions/permissions.rs	show notifications	mostrar notificações
+extensions/permissions.rs	run scripts from others on websites	executar scripts de terceiros em sites
+extensions/permissions.rs	talk to other programs on this computer	falar com outros programas neste computador
+extensions/permissions.rs	change your privacy settings	alterar suas configurações de privacidade
+extensions/permissions.rs	send everything you open through another computer	passar tudo o que você abre por outro computador
+extensions/permissions.rs	use “{other}”	usar “{other}”
+# proxy/script.rs
+proxy/script.rs	The script that chooses the proxy cannot be used, and an extension or \⏎                        this computer's settings want no connections without it.	Não foi possível usar o script que escolhe o proxy, e uma extensão ou as configurações deste computador não aceitam conexões sem ele.
+proxy/script.rs	The proxy was changed while the page loaded.	O proxy foi trocado enquanto a página carregava.
+# settings_page/page.html
+settings_page/page.html	<html lang="en">	<html lang="pt-BR">
+settings_page/page.html	<title>Settings</title>	<title>Configurações</title>
+settings_page/page.html	aria-label="Settings"	aria-label="Configurações"
+settings_page/page.html	<h1>Settings</h1>	<h1>Configurações</h1>
+# settings_page/page.js
+settings_page/page.js	"General"	"Geral"
+settings_page/page.js	"Appearance"	"Aparência"
+settings_page/page.js	"Privacy and security"	"Privacidade e segurança"
+settings_page/page.js	"Extensions"	"Extensões"
+settings_page/page.js	"Performance"	"Desempenho"
+settings_page/page.js	"Cancel"	"Cancelar"
+settings_page/page.js	"Remove"	"Remover"
+settings_page/page.js	"Add"	"Adicionar"
+settings_page/page.js	"Sanderling is your default browser"	"Este é o seu navegador padrão"
+settings_page/page.js	"Links from other programs open here."	"Links de outros programas abrem aqui."
+settings_page/page.js	"Links from other programs then open here."	"Assim, links de outros programas abrem aqui."
+settings_page/page.js	"Only an installed Sanderling can be that. Get the installer from sanderlingbrowser.com."	"Só a versão instalada pode ser o navegador padrão. Use o instalador."
+settings_page/page.js	"Make default"	"Tornar padrão"
+settings_page/page.js	"Default browser"	"Navegador padrão"
+settings_page/page.js	"Imported search engine"	"Mecanismo de pesquisa importado"
+settings_page/page.js	"Search engine"	"Mecanismo de pesquisa"
+settings_page/page.js	"For words typed in the address bar."	"Para palavras digitadas na barra de endereço."
+settings_page/page.js	"When Sanderling starts"	"Ao iniciar"
+settings_page/page.js	"Open the tabs of last time again"	"Reabrir as abas da última vez"
+settings_page/page.js	"Pages that open at the start"	"Páginas que abrem ao iniciar"
+settings_page/page.js	"None. Sanderling starts with a new tab."	"Nenhuma. O navegador inicia com uma nova aba."
+settings_page/page.js	"Another browser"	"Outro navegador"
+settings_page/page.js	"Import from Brave or Chrome"	"Importar do Brave ou Chrome"
+settings_page/page.js	"Bookmarks, history, sign-ins and settings."	"Favoritos, histórico, logins e configurações."
+settings_page/page.js	"Import…"	"Importar…"
+settings_page/page.js	"Extensions from Brave or Chrome"	"Extensões do Brave ou Chrome"
+settings_page/page.js	"With their settings and everything they have saved."	"Com as configurações e tudo o que elas guardaram."
+settings_page/page.js	"Choose…"	"Escolher…"
+settings_page/page.js	"Light or dark"	"Claro ou escuro"
+settings_page/page.js	"Also tells sites which one you like."	"Também informa aos sites qual você prefere."
+settings_page/page.js	"Same as the system"	"Igual ao sistema"
+settings_page/page.js	"Light"	"Claro"
+settings_page/page.js	"Dark"	"Escuro"
+settings_page/page.js	"Size"	"Tamanho"
+settings_page/page.js	"Tabs, address bar and menus"	"Abas, barra de endereço e menus"
+settings_page/page.js	"The browser's own text and buttons, and these settings."	"Textos e botões do próprio navegador e estas configurações."
+settings_page/page.js	"Websites"	"Sites"
+settings_page/page.js	"Ctrl and + or - changes a single page."	"Ctrl e + ou - muda uma única página."
+settings_page/page.js	"Window"	"Janela"
+settings_page/page.js	"Bookmarks bar"	"Barra de favoritos"
+settings_page/page.js	"Tabs at the side"	"Abas na lateral"
+settings_page/page.js	"Ctrl+Tab goes through tabs in order"	"Ctrl+Tab percorre as abas em ordem"
+settings_page/page.js	"Otherwise to the tab used last."	"Desativado, vai para a última aba usada."
+settings_page/page.js	"Title bar of the system"	"Barra de título do sistema"
+settings_page/page.js	"Counts from the next start."	"Vale a partir da próxima vez que o navegador abrir."
+settings_page/page.js	`${bytes(site.bytes)} of data` : "data"	`${bytes(site.bytes)} de dados` : "dados"
+settings_page/page.js	"Looking at what sites have kept…"	"Verificando o que os sites guardaram…"
+settings_page/page.js	"1 site has"	"1 site guardou"
+settings_page/page.js	`${sites.length} sites have`	`${sites.length} sites guardaram`
+settings_page/page.js	`${count} stored something on this computer`	`${count} algo neste computador`
+settings_page/page.js	"Such as sign-ins, shopping carts and choices about cookies."	"Como logins, carrinhos de compras e escolhas sobre cookies."
+settings_page/page.js	"Delete all"	"Excluir tudo"
+settings_page/page.js	"Delete what all sites have stored? You will be signed out of most of them."	"Excluir o que todos os sites guardaram? Você sairá da conta na maioria deles."
+settings_page/page.js	"No site has stored anything"	"Nenhum site guardou nada"
+settings_page/page.js	"Search sites"	"Pesquisar sites"
+settings_page/page.js	"Delete"	"Excluir"
+settings_page/page.js	`${rest} more. Search to find them.`	`Mais ${rest}. Pesquise para encontrar.`
+settings_page/page.js	"No such site."	"Nenhum site com esse nome."
+settings_page/page.js	"See the numbers"	"Ver os números"
+settings_page/page.js	"Once a day, Sanderling reports that it was used, with its version and your system. No ID, nothing about pages. "	"Uma vez por dia, o navegador informa que foi usado, com a versão dele e o seu sistema. Sem identificação e nada sobre páginas. "
+settings_page/page.js	"Help count Sanderling users"	"Ajudar a contar os usuários do navegador"
+settings_page/page.js	"Pages run without the sandbox"	"As páginas rodam sem a sandbox"
+settings_page/page.js	"A page that takes over the engine could reach your files. Counts from the next start."	"Uma página que assuma o controle do motor poderia acessar seus arquivos. Vale a partir da próxima vez que o navegador abrir."
+settings_page/page.js	"Turn the sandbox on"	"Ativar a sandbox"
+settings_page/page.js	"Block ads and trackers"	"Bloquear anúncios e rastreadores"
+settings_page/page.js	"Block pop-ups"	"Bloquear pop-ups"
+settings_page/page.js	"Cookies and site data"	"Cookies e dados de sites"
+settings_page/page.js	"History"	"Histórico"
+settings_page/page.js	"Keep history"	"Guardar o histórico"
+settings_page/page.js	"For suggestions in the address bar."	"Para sugestões na barra de endereço."
+settings_page/page.js	"The last hour"	"Última hora"
+settings_page/page.js	"Clear"	"Limpar"
+settings_page/page.js	"Clear the history of the last hour?"	"Limpar o histórico da última hora?"
+settings_page/page.js	"The last 24 hours"	"Últimas 24 horas"
+settings_page/page.js	"Clear the history of the last 24 hours?"	"Limpar o histórico das últimas 24 horas?"
+settings_page/page.js	"All history"	"Todo o histórico"
+settings_page/page.js	"Clear all history?"	"Limpar todo o histórico?"
+settings_page/page.js	"More"	"Mais"
+settings_page/page.js	"Cached files"	"Arquivos em cache"
+settings_page/page.js	"Copies of pictures and other files that make pages open faster."	"Cópias de imagens e outros arquivos que fazem as páginas abrirem mais rápido."
+settings_page/page.js	"Cleared"	"Limpo"
+settings_page/page.js	"Get pages ready before the click"	"Preparar páginas antes do clique"
+settings_page/page.js	"When the mouse rests on a link. The site can see that its page was fetched."	"Quando o mouse para sobre um link. O site pode ver que a página foi buscada."
+settings_page/page.js	"Exceptions"	"Exceções"
+settings_page/page.js	"Sites that may show ads"	"Sites sem proteção, que podem mostrar anúncios e cookies de terceiros"
+settings_page/page.js	"Sites that may open pop-ups"	"Sites que podem abrir pop-ups"
+settings_page/page.js	"Sites that may reach your network"	"Sites que podem acessar sua rede"
+settings_page/page.js	"Other sites cannot reach this computer, your router or your printer."	"Os outros sites não acessam este computador, seu roteador nem sua impressora."
+settings_page/page.js	"Downloads folder", state.downloads ?? "None"	"Pasta de downloads", state.downloads ?? "Nenhuma"
+settings_page/page.js	"Change…"	"Alterar…"
+settings_page/page.js	`It can: ${item.permissions.join("; ")}`	`Ela pode: ${item.permissions.join("; ")}`
+settings_page/page.js	`Sanderling does not have all it needs yet: ${item.unsupported}`	`O navegador ainda não tem tudo de que ela precisa: ${item.unsupported}`
+settings_page/page.js	`May start this program: ${path}`	`Pode abrir este programa: ${path}`
+settings_page/page.js	`Not allowed to start this program: ${path}`	`Não pode abrir este programa: ${path}`
+settings_page/page.js	"Ask again"	"Perguntar de novo"
+settings_page/page.js	"Options"	"Opções"
+settings_page/page.js	"Add extension…"	"Adicionar extensão…"
+settings_page/page.js	"None yet. Extensions for Chrome and Brave work here, from .crx and .zip files."	"Nenhuma ainda. Extensões do Chrome e do Brave funcionam aqui, a partir de arquivos .crx e .zip."
+settings_page/page.js	"Your extensions"	"Suas extensões"
+settings_page/page.js	"Looking…"	"Procurando…"
+settings_page/page.js	"Brave and Chrome have no extensions on this computer."	"O Brave e o Chrome não têm extensões neste computador."
+settings_page/page.js	"From Brave or Chrome"	"Do Brave ou Chrome"
+settings_page/page.js	"Move all"	"Mover todas"
+settings_page/page.js	"Move your extensions here"	"Mova suas extensões para cá"
+settings_page/page.js	`They keep their settings, sign-ins and files. ${browser} keeps its copy.`	`Elas mantêm configurações, logins e arquivos. O ${browser} fica com a cópia dele.`
+settings_page/page.js	`From ${browser}: ${name}`	`Do ${browser}: ${name}`
+settings_page/page.js	`From ${browser}`	`Do ${browser}`
+settings_page/page.js	"Moved"	"Movida"
+settings_page/page.js	"Replace…"	"Substituir…"
+settings_page/page.js	`Replace the one in Sanderling, and what it has saved here, with the one from ${browser}?`	`Substituir a que está neste navegador, e o que ela guardou aqui, pela do ${browser}?`
+settings_page/page.js	"In Sanderling"	"Já está aqui"
+settings_page/page.js	"Moving…"	"Movendo…"
+settings_page/page.js	"Waiting…"	"Aguardando…"
+settings_page/page.js	"Try again"	"Tentar de novo"
+settings_page/page.js	"Move"	"Mover"
+settings_page/page.js	"1 minute"	"1 minuto"
+settings_page/page.js	`${Math.round(count * 10) / 10} minutes`	`${Math.round(count * 10) / 10} minutos`
+settings_page/page.js	"Never"	"Nunca"
+settings_page/page.js	"Put unused tabs to sleep after"	"Suspender abas sem uso após"
+settings_page/page.js	"Gives their memory back. They load again when you return."	"Libera a memória. Com mais de 4 abas, as mais antigas são suspensas em 30 segundos. Recarregam quando você volta."
+settings_page/page.js	"3D graphics (WebGL)"	"Gráficos 3D (WebGL)"
+settings_page/page.js	`Sanderling ${state.version}`	`Versão ${state.version}`
+settings_page/page.js	"This copy does not update itself."	"Esta cópia não se atualiza sozinha."
+settings_page/page.js	"Restart"	"Reiniciar"
+settings_page/page.js	"Check now"	"Verificar agora"
+settings_page/page.js	"No news about updates for 30 days. Please get it from sanderlingbrowser.com."	"Sem notícias de atualizações há 30 dias. Baixe a versão nova no site do navegador."
+settings_page/page.js	"Restart once the downloads are done."	"Reinicie quando os downloads terminarem."
+settings_page/page.js	"Restart to use it. Your tabs come back."	"Reinicie para usar. Suas abas voltam."
+settings_page/page.js	"Automatic updates"	"Atualizações automáticas"
+settings_page/page.js	`Settings - ${title}`	`Configurações - ${title}`
+settings_page/page.js	"Settings"	"Configurações"

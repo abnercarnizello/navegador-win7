@@ -1,0 +1,786 @@
+diff --git a/core/Cargo.toml b/core/Cargo.toml
+index b16e1fc7..33a59d76 100644
+--- a/core/Cargo.toml
++++ b/core/Cargo.toml
+@@ -27,7 +27,7 @@ either = "1.16.0"
+ encoding_rs = { workspace = true }
+ enum-map = { workspace = true }
+ enumset = "1.1.13"
+-flash-lso = { git = "https://github.com/ruffle-rs/rust-flash-lso", rev = "11a0836a52c4aacbca96d8299bffd12f9715eec2" }
++flash-lso = { git = "https://github.com/ruffle-rs/rust-flash-lso", rev = "11a0836a52c4aacbca96d8299bffd12f9715eec2", features = ["flex"] }
+ flate2 = { workspace = true }
+ fluent-templates = { workspace = true }
+ flv-rs = { path = "../flv" }
+diff --git a/core/src/avm2/amf.rs b/core/src/avm2/amf.rs
+index 2151d7cd..9b2da80d 100644
+--- a/core/src/avm2/amf.rs
++++ b/core/src/avm2/amf.rs
+@@ -1,7 +1,9 @@
+ use std::collections::BTreeMap;
+ 
+-use crate::avm2::bytearray::ByteArrayStorage;
++use crate::avm2::bytearray::{ByteArrayStorage, ObjectEncoding};
+ use crate::avm2::class::Class;
++use crate::avm2::function::FunctionArgs;
++use crate::avm2::globals::flash::utils::byte_array::read_object;
+ use crate::avm2::index::ArrayIndex;
+ use crate::avm2::object::{
+     ArrayObject, ByteArrayObject, ClassObject, ScriptObject, TObject, VectorObject,
+@@ -12,7 +14,7 @@ use crate::avm2::{Activation, Error, Object, Value};
+ use crate::string::AvmString;
+ use enumset::EnumSet;
+ use flash_lso::types::{
+-    AMFVersion, DateValue, DictionaryEntry, DictionaryObjectValue, ECMAArrayObjectValue, Element,
++    AMFVersion, CustomObjectValue, DateValue, DictionaryEntry, DictionaryObjectValue, ECMAArrayObjectValue, Element,
+     Lso, ObjectId, ObjectValue, VectorObjectValue, VectorPrimitiveValue,
+ };
+ use flash_lso::types::{Attribute, ClassDefinition, Value as AmfValue};
+@@ -217,6 +219,26 @@ pub fn serialize_value<'gc>(
+                         weak_keys: has_weak_keys,
+                     },
+                 }
++            } else if amf_version == AMFVersion::AMF3 && is_externalizable(o) {
++                let id = match get_or_create_object_id(o, object_table, amf_version) {
++                    Ok(id) => id,
++                    Err(reference) => return reference,
++                };
++                let name = class_to_alias(activation, o.instance_class());
++                let element = serialize_external(activation, o, object_table).unwrap_or_else(|e| {
++                    tracing::error!("Error in writeExternal of {name}: {e:?}");
++                    Element::new("", AmfValue::Null)
++                });
++                AmfValue::Custom(CustomObjectValue {
++                    id,
++                    elements: vec![element],
++                    dynamic_elements: vec![],
++                    class_definition: ClassDefinition {
++                        name,
++                        attributes: Attribute::External.into(),
++                        static_properties: vec![],
++                    },
++                })
+             } else {
+                 let id = match get_or_create_object_id(o, object_table, amf_version) {
+                     Ok(id) => id,
+@@ -261,6 +283,106 @@ pub fn serialize_value<'gc>(
+     }
+ }
+ 
++fn is_externalizable(object: Object<'_>) -> bool {
++    object
++        .instance_class()
++        .all_interfaces()
++        .iter()
++        .any(|interface| {
++            let name = interface.name();
++            &name.local_name() == b"IExternalizable"
++                && name.namespace().as_uri_opt().is_some_and(|uri| &uri == b"flash.utils")
++        })
++}
++
++/// What `object` writes in `writeExternal`.
++///
++/// Flex's collections and proxies write a single object. That object goes into the tables of
++/// references of the whole message. Other classes' bytes are used as they are. This is only right
++/// if they do not have references to earlier strings, objects or traits.
++fn serialize_external<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    object: Object<'gc>,
++    object_table: &mut ObjectTable<'gc>,
++) -> Result<Element, Error<'gc>> {
++    let mut storage = ByteArrayStorage::new(activation.context);
++    storage.set_object_encoding(ObjectEncoding::Amf3);
++    let output = ByteArrayObject::from_storage(activation.context, storage);
++    let write_external = AvmString::new_utf8(activation.gc(), "writeExternal");
++    Value::from(object).call_public_property(
++        write_external,
++        FunctionArgs::from_slice(&[output.into()]),
++        activation,
++    )?;
++
++    output.storage().set_position(0);
++    if output.storage().len() > 0
++        && let Ok(value) = read_object(activation, output.into(), FunctionArgs::empty())
++        && output.storage().bytes_available() == 0
++    {
++        let value = serialize_value(activation, value, AMFVersion::AMF3, object_table);
++        return Ok(Element::new("", value));
++    }
++    let bytes = output.storage().bytes().to_vec();
++    Ok(Element::new(
++        flash_lso::amf3::write::RAW_EXTERNAL,
++        AmfValue::ByteArray(bytes),
++    ))
++}
++
++/// Creates an object from what the decoders for Flex's classes have read.
++fn deserialize_external<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    data: &CustomObjectValue,
++    object_map: &mut BTreeMap<ObjectId, Object<'gc>>,
++) -> Result<Value<'gc>, Error<'gc>> {
++    let name = AvmString::new_utf8(activation.gc(), &data.class_definition.name);
++    let class = alias_to_class(activation, name)?;
++
++    // `ObjectProxy` gets its object in the constructor.
++    if let [element] = &data.elements[..]
++        && element.name == "object"
++    {
++        let value = deserialize_value_impl(activation, &element.value, object_map)?;
++        let proxy = class.construct(activation, &[value])?;
++        object_map.insert(data.id, proxy.as_object().unwrap());
++        return Ok(proxy);
++    }
++
++    let object = class.construct(activation, &[])?;
++    object_map.insert(data.id, object.as_object().unwrap());
++    for element in &data.elements {
++        let mut value = deserialize_value_impl(activation, &element.value, object_map)?;
++        let property = match &element.name[..] {
++            "data" => "source",
++            "client_id" | "client_id_bytes" => "clientId",
++            "message_id" | "message_id_bytes" => "messageId",
++            "correlation_id" | "correlation_id_bytes" => "correlationId",
++            "ttl" => "timeToLive",
++            name if name.starts_with("children_") => continue,
++            name => name,
++        };
++        if element.name.ends_with("_bytes")
++            && let AmfValue::ByteArray(bytes) = &element.value
++            && bytes.len() == 16
++        {
++            let mut id = String::with_capacity(36);
++            for (i, byte) in bytes.iter().enumerate() {
++                if matches!(i, 4 | 6 | 8 | 10) {
++                    id.push('-');
++                }
++                id.push_str(&format!("{byte:02X}"));
++            }
++            value = AvmString::new_utf8(activation.gc(), id).into();
++        }
++        let property = AvmString::new_utf8(activation.gc(), property);
++        if let Err(e) = object.set_public_property(property, value, activation) {
++            tracing::error!("Error setting {property} of {name}: {e:?}");
++        }
++    }
++    Ok(object)
++}
++
+ fn alias_to_class<'gc>(
+     activation: &mut Activation<'_, 'gc>,
+     alias: AvmString<'gc>,
+@@ -485,11 +607,12 @@ pub fn deserialize_value_impl<'gc>(
+ 
+             obj
+         }
+-        AmfValue::Date { data, .. } => activation
+-            .avm2()
+-            .classes()
+-            .date
+-            .construct(activation, &[data.time.into()])?,
++        AmfValue::Date { id, data } => {
++            let date_class = activation.avm2().classes().date;
++            let date = date_class.construct(activation, &[data.time.into()])?;
++            object_map.insert(*id, date.as_object().unwrap());
++            date
++        }
+         AmfValue::XML { value: content, .. } => activation.avm2().classes().xml.construct(
+             activation,
+             &[Value::String(AvmString::new_utf8(activation.gc(), content))],
+@@ -576,10 +699,7 @@ pub fn deserialize_value_impl<'gc>(
+             }
+             dict_obj.into()
+         }
+-        AmfValue::Custom(..) => {
+-            tracing::error!("Deserialization not yet implemented for Custom: {:?}", val);
+-            Value::Undefined
+-        }
++        AmfValue::Custom(data) => deserialize_external(activation, data, object_map)?,
+         AmfValue::Reference(_) => {
+             tracing::error!(
+                 "Deserialization not yet implemented for Reference: {:?}",
+diff --git a/core/src/avm2/globals/flash/net/net_connection.rs b/core/src/avm2/globals/flash/net/net_connection.rs
+index afcc8df8..19bf22cb 100644
+--- a/core/src/avm2/globals/flash/net/net_connection.rs
++++ b/core/src/avm2/globals/flash/net/net_connection.rs
+@@ -285,9 +285,19 @@ pub fn call<'gc>(
+     let responder = args.try_get_object(1).and_then(|o| o.as_responder());
+     let mut arguments = Vec::new();
+ 
++    let encoding = AvmString::new_utf8(activation.gc(), "objectEncoding");
++    let encoding = Value::from(this).get_public_property(encoding, activation)?;
++    let is_amf3 = encoding.coerce_to_u32(activation)? == 3;
++
+     let mut object_table = FnvHashMap::default();
+     for arg in args.get_slice_from(2..) {
+-        let value = serialize_value(activation, arg, AMFVersion::AMF0, &mut object_table);
++        let value = if is_amf3 && matches!(arg.normalize(), Value::Object(_)) {
++            // Each switch from AMF0 to AMF3 starts with new tables of references.
++            let value = serialize_value(activation, arg, AMFVersion::AMF3, &mut Default::default());
++            AMFValue::AMF3(Box::new(value))
++        } else {
++            serialize_value(activation, arg, AMFVersion::AMF0, &mut object_table)
++        };
+         arguments.push(value);
+     }
+ 
+diff --git a/core/src/avm2/globals/flash/net/socket.rs b/core/src/avm2/globals/flash/net/socket.rs
+index c0ce8ca6..58516d21 100644
+--- a/core/src/avm2/globals/flash/net/socket.rs
++++ b/core/src/avm2/globals/flash/net/socket.rs
+@@ -412,6 +412,7 @@ pub fn read_object<'gc>(
+             }
+             ObjectEncoding::Amf3 => {
+                 let mut decoder = AMF3Decoder::default();
++                flash_lso::extra::flex::read::register_decoders(&mut decoder);
+                 let (extra, amf) = decoder
+                     .parse_single_element(bytes_slice)
+                     .map_err(|_| "Error: Invalid object")?;
+diff --git a/core/src/avm2/globals/flash/utils/byte_array.rs b/core/src/avm2/globals/flash/utils/byte_array.rs
+index dffe5e0c..60bff14d 100644
+--- a/core/src/avm2/globals/flash/utils/byte_array.rs
++++ b/core/src/avm2/globals/flash/utils/byte_array.rs
+@@ -795,6 +795,7 @@ pub fn read_object<'gc>(
+             }
+             ObjectEncoding::Amf3 => {
+                 let mut decoder = AMF3Decoder::default();
++                flash_lso::extra::flex::read::register_decoders(&mut decoder);
+                 let (extra, amf) = decoder
+                     .parse_single_element(bytes)
+                     .map_err(|_| "Error: Invalid object")?;
+diff --git a/core/src/avm2/object/class_object.rs b/core/src/avm2/object/class_object.rs
+index a9ed61c7..12c05969 100644
+--- a/core/src/avm2/object/class_object.rs
++++ b/core/src/avm2/object/class_object.rs
+@@ -212,12 +212,12 @@ impl<'gc> ClassObject<'gc> {
+         let mc = activation.gc();
+         let class = self.inner_class_definition();
+ 
+-        let vtable = VTable::new_with_interface_properties(
++        let vtable = VTable::for_class_object(
+             class,
+             self.superclass_object(),
+-            Some(self.instance_scope()),
++            self.instance_scope(),
+             self.superclass_object().map(|cls| cls.instance_vtable()),
+-            activation.context,
++            mc,
+         );
+         // If the vtable weren't valid, creation of the `Class` would have
+         // thrown an error.
+diff --git a/core/src/avm2/property.rs b/core/src/avm2/property.rs
+index 34403555..72335ceb 100644
+--- a/core/src/avm2/property.rs
++++ b/core/src/avm2/property.rs
+@@ -11,7 +11,7 @@ use ruffle_macros::istr;
+ 
+ use super::class::Class;
+ 
+-#[derive(Debug, Collect, Clone, Copy)]
++#[derive(Debug, Collect, Clone, Copy, PartialEq)]
+ #[collect(no_drop)]
+ pub enum Property {
+     Virtual {
+diff --git a/core/src/avm2/property_map.rs b/core/src/avm2/property_map.rs
+index 121b4da5..9a216f0d 100644
+--- a/core/src/avm2/property_map.rs
++++ b/core/src/avm2/property_map.rs
+@@ -40,6 +40,10 @@ impl<'gc, V> PropertyMap<'gc, V> {
+         Self(Default::default())
+     }
+ 
++    pub fn shrink_to_fit(&mut self) {
++        self.0.shrink_to_fit();
++    }
++
+     pub fn get(&self, name: QName<'gc>) -> Option<&V> {
+         self.0.get(&name.local_name()).iter().find_map(|v| {
+             v.iter()
+diff --git a/core/src/avm2/vtable.rs b/core/src/avm2/vtable.rs
+index 64e42c5d..996a8d07 100644
+--- a/core/src/avm2/vtable.rs
++++ b/core/src/avm2/vtable.rs
+@@ -20,14 +20,60 @@ use std::collections::HashMap;
+ #[collect(no_drop)]
+ pub struct VTable<'gc>(Gc<'gc, VTableData<'gc>>);
+ 
+-#[derive(Collect, Default)]
++/// The traits of a class: its own, and through `parent` those of the class it extends.
++#[derive(Collect)]
++#[collect(no_drop)]
++pub struct Traits<'gc> {
++    own: PropertyMap<'gc, Property>,
++    parent: Option<Gc<'gc, Traits<'gc>>>,
++}
++
++impl<'gc> Traits<'gc> {
++    fn levels(&self) -> impl Iterator<Item = &PropertyMap<'gc, Property>> {
++        std::iter::successors(Some(self), |t| t.parent.as_deref()).map(|t| &t.own)
++    }
++
++    pub fn get(&self, name: QName<'gc>) -> Option<&Property> {
++        self.levels().find_map(|own| own.get(name))
++    }
++
++    pub fn get_for_multiname(&self, name: &Multiname<'gc>) -> Option<&Property> {
++        self.levels().find_map(|own| own.get_for_multiname(name))
++    }
++
++    pub fn get_with_ns_for_multiname(
++        &self,
++        name: &Multiname<'gc>,
++    ) -> Option<(Namespace<'gc>, &Property)> {
++        self.levels().find_map(|own| own.get_with_ns_for_multiname(name))
++    }
++
++    /// All traits; one that a subclass has again comes once.
++    pub fn iter(&self) -> impl Iterator<Item = (AvmString<'gc>, Namespace<'gc>, &Property)> {
++        self.levels().enumerate().flat_map(move |(i, own)| {
++            own.iter().filter(move |(name, ns, _)| {
++                !self
++                    .levels()
++                    .take(i)
++                    .any(|below| below.contains_key(QName::new(*ns, *name)))
++            })
++        })
++    }
++
++    fn insert(&mut self, name: QName<'gc>, value: Property) {
++        self.own.insert(name, value);
++    }
++}
++
++#[derive(Collect)]
+ #[collect(no_drop)]
+ struct VTableData<'gc> {
+     scope: Option<ScopeChain<'gc>>,
+ 
+     protected_namespace: Option<Namespace<'gc>>,
+ 
+-    resolved_traits: PropertyMap<'gc, Property>,
++    /// Shared by the vtable of a class and that of its class object.
++    resolved_traits: Gc<'gc, Traits<'gc>>,
+ 
+     /// Use hashmaps for the metadata tables because metadata will rarely be present on traits
+     slot_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
+@@ -72,7 +118,18 @@ impl<'gc> ClassBoundMethod<'gc> {
+ 
+ impl<'gc> VTable<'gc> {
+     pub fn empty(mc: &Mutation<'gc>) -> Self {
+-        VTable(Gc::new(mc, VTableData::default()))
++        VTable(Gc::new(
++            mc,
++            VTableData {
++                scope: None,
++                protected_namespace: None,
++                resolved_traits: Gc::new(mc, Traits { own: PropertyMap::new(), parent: None }),
++                slot_metadata_table: HashMap::new(),
++                disp_metadata_table: HashMap::new(),
++                slot_table: Box::new([]),
++                method_table: Box::new([]),
++            },
++        ))
+     }
+ 
+     /// Builds a new vtable by calculating the flattened list of instance traits
+@@ -84,13 +141,13 @@ impl<'gc> VTable<'gc> {
+         superclass_vtable: Option<Self>,
+         mc: &Mutation<'gc>,
+     ) -> Result<Self, VTableInitError> {
+-        let this = Self::init_vtable(
++        let (traits, this) = Self::init_vtable(
+             defining_class_def,
+             super_class_obj,
+             scope,
+             superclass_vtable,
+         )?;
+-        Ok(VTable(Gc::new(mc, this)))
++        Ok(this.finish(traits, mc))
+     }
+ 
+     /// Like `VTable::new`, but also copies properties from the defining class' interfaces.
+@@ -101,19 +158,31 @@ impl<'gc> VTable<'gc> {
+         superclass_vtable: Option<Self>,
+         context: &UpdateContext<'gc>,
+     ) -> Result<Self, VTableInitError> {
+-        let mut this = Self::init_vtable(
++        let (mut traits, this) = Self::init_vtable(
+             defining_class_def,
+             super_class_obj,
+             scope,
+             superclass_vtable,
+         )?;
+-        Self::copy_interface_properties(&mut this, defining_class_def, context);
++        Self::copy_interface_properties(&mut traits, defining_class_def, context);
+ 
+-        Ok(VTable(Gc::new(context.gc(), this)))
++        Ok(this.finish(traits, context.gc()))
+     }
+ 
+-    pub fn resolved_traits(self) -> &'gc PropertyMap<'gc, Property> {
+-        &Gc::as_ref(self.0).resolved_traits
++    /// The vtable for instances of a class object: as that of its class, but for scopes and superclass objects.
++    pub fn for_class_object(
++        class: Class<'gc>,
++        super_class_obj: Option<ClassObject<'gc>>,
++        scope: ScopeChain<'gc>,
++        superclass_vtable: Option<Self>,
++        mc: &Mutation<'gc>,
++    ) -> Result<Self, VTableInitError> {
++        let (_, this) = Self::init_vtable(class, super_class_obj, Some(scope), superclass_vtable)?;
++        Ok(this.with(class.vtable().0.resolved_traits, mc))
++    }
++
++    pub fn resolved_traits(self) -> &'gc Traits<'gc> {
++        Gc::as_ref(Gc::as_ref(self.0).resolved_traits)
+     }
+ 
+     pub fn get_metadata_for_slot(self, slot_id: usize) -> Option<&'gc [Metadata<'gc>]> {
+@@ -218,7 +287,7 @@ impl<'gc> VTable<'gc> {
+         super_class_obj: Option<ClassObject<'gc>>,
+         scope: Option<ScopeChain<'gc>>,
+         superclass_vtable: Option<Self>,
+-    ) -> Result<VTableData<'gc>, VTableInitError> {
++    ) -> Result<(Traits<'gc>, Parts<'gc>), VTableInitError> {
+         // Let's talk about slot_ids and disp_ids.
+         // Specification is one thing, but reality is another.
+ 
+@@ -270,7 +339,10 @@ impl<'gc> VTable<'gc> {
+         // so long-term it's still something we should verify.
+         // (and it's far from the only verification check we lack anyway)
+ 
+-        let mut resolved_traits = PropertyMap::new();
++        let mut resolved_traits = Traits {
++            own: PropertyMap::new(),
++            parent: superclass_vtable.map(|v| v.0.resolved_traits),
++        };
+         let mut slot_metadata_table = HashMap::new();
+         let mut disp_metadata_table = HashMap::new();
+         let mut slot_table = Vec::new();
+@@ -284,7 +356,6 @@ impl<'gc> VTable<'gc> {
+         let mut force_auto_assign_slots = false;
+ 
+         if let Some(superclass_vtable) = superclass_vtable {
+-            resolved_traits = superclass_vtable.resolved_traits().clone();
+             slot_metadata_table = superclass_vtable.0.slot_metadata_table.clone();
+             disp_metadata_table = superclass_vtable.0.disp_metadata_table.clone();
+             slot_table.extend_from_slice(&superclass_vtable.0.slot_table);
+@@ -331,13 +402,13 @@ impl<'gc> VTable<'gc> {
+                         scope: Lock::new(scope),
+                         method: *method,
+                     };
+-                    match resolved_traits.get(trait_data.name()) {
++                    match resolved_traits.get(trait_data.name()).copied() {
+                         Some(Property::Method { disp_id, .. }) => {
+                             if let Some(metadata) = trait_data.metadata() {
+-                                disp_metadata_table.insert(*disp_id, metadata);
++                                disp_metadata_table.insert(disp_id, metadata);
+                             }
+ 
+-                            method_table[*disp_id] = entry;
++                            method_table[disp_id] = entry;
+                         }
+                         // note: ideally overwriting other property types
+                         // should be a VerifyError
+@@ -362,19 +433,22 @@ impl<'gc> VTable<'gc> {
+                         scope: Lock::new(scope),
+                         method: *method,
+                     };
+-                    match resolved_traits.get_mut(trait_data.name()) {
++                    match resolved_traits.get(trait_data.name()).copied() {
+                         Some(Property::Virtual {
+                             get: Some(disp_id), ..
+                         }) => {
+                             if let Some(metadata) = trait_data.metadata() {
+-                                disp_metadata_table.insert(*disp_id, metadata);
++                                disp_metadata_table.insert(disp_id, metadata);
+                             }
+ 
+-                            method_table[*disp_id] = entry;
++                            method_table[disp_id] = entry;
+                         }
+-                        Some(Property::Virtual { get, .. }) => {
++                        Some(Property::Virtual { set, .. }) => {
+                             let disp_id = method_table.len();
+-                            *get = Some(disp_id);
++                            resolved_traits.insert(
++                                trait_data.name(),
++                                Property::Virtual { get: Some(disp_id), set },
++                            );
+                             method_table.push(entry);
+ 
+                             if let Some(metadata) = trait_data.metadata() {
+@@ -402,20 +476,23 @@ impl<'gc> VTable<'gc> {
+                         scope: Lock::new(scope),
+                         method: *method,
+                     };
+-                    match resolved_traits.get_mut(trait_data.name()) {
++                    match resolved_traits.get(trait_data.name()).copied() {
+                         Some(Property::Virtual {
+                             set: Some(disp_id), ..
+                         }) => {
+                             if let Some(metadata) = trait_data.metadata() {
+-                                disp_metadata_table.insert(*disp_id, metadata);
++                                disp_metadata_table.insert(disp_id, metadata);
+                             }
+ 
+-                            method_table[*disp_id] = entry;
++                            method_table[disp_id] = entry;
+                         }
+-                        Some(Property::Virtual { set, .. }) => {
++                        Some(Property::Virtual { get, .. }) => {
+                             let disp_id = method_table.len();
+                             method_table.push(entry);
+-                            *set = Some(disp_id);
++                            resolved_traits.insert(
++                                trait_data.name(),
++                                Property::Virtual { get, set: Some(disp_id) },
++                            );
+ 
+                             if let Some(metadata) = trait_data.metadata() {
+                                 disp_metadata_table.insert(disp_id, metadata);
+@@ -522,19 +599,18 @@ impl<'gc> VTable<'gc> {
+             }
+         }
+ 
+-        Ok(VTableData {
++        Ok((resolved_traits, Parts {
+             scope,
+             protected_namespace: defining_class_def.protected_namespace(),
+-            resolved_traits,
+             slot_metadata_table,
+             disp_metadata_table,
+             slot_table: slot_table.into_boxed_slice(),
+             method_table: method_table.into_boxed_slice(),
+-        })
++        }))
+     }
+ 
+     fn copy_interface_properties(
+-        this: &mut VTableData<'gc>,
++        traits: &mut Traits<'gc>,
+         class: Class<'gc>,
+         context: &UpdateContext<'gc>,
+     ) {
+@@ -548,8 +624,10 @@ impl<'gc> VTable<'gc> {
+                 let interface_name = interface_trait.name();
+                 if !interface_name.namespace().is_public_unnamed() {
+                     let public_name = QName::new(internal_ns, interface_name.local_name());
+-                    if let Some(prop) = this.resolved_traits.get(public_name).copied() {
+-                        this.resolved_traits.insert(interface_name, prop);
++                    if let Some(prop) = traits.get(public_name).copied()
++                        && traits.get(interface_name) != Some(&prop)
++                    {
++                        traits.insert(interface_name, prop);
+                     }
+                 }
+             }
+@@ -594,6 +672,38 @@ impl<'gc> VTable<'gc> {
+     }
+ }
+ 
++/// A vtable but for its traits.
++struct Parts<'gc> {
++    scope: Option<ScopeChain<'gc>>,
++    protected_namespace: Option<Namespace<'gc>>,
++    slot_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
++    disp_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
++    slot_table: Box<[SlotInfo<'gc>]>,
++    method_table: Box<[ClassBoundMethod<'gc>]>,
++}
++
++impl<'gc> Parts<'gc> {
++    fn finish(self, mut traits: Traits<'gc>, mc: &Mutation<'gc>) -> VTable<'gc> {
++        traits.own.shrink_to_fit();
++        self.with(Gc::new(mc, traits), mc)
++    }
++
++    fn with(self, resolved_traits: Gc<'gc, Traits<'gc>>, mc: &Mutation<'gc>) -> VTable<'gc> {
++        VTable(Gc::new(
++            mc,
++            VTableData {
++                scope: self.scope,
++                protected_namespace: self.protected_namespace,
++                resolved_traits,
++                slot_metadata_table: self.slot_metadata_table,
++                disp_metadata_table: self.disp_metadata_table,
++                slot_table: self.slot_table,
++                method_table: self.method_table,
++            },
++        ))
++    }
++}
++
+ #[derive(Debug)]
+ pub enum VTableInitError {
+     SlotConflict,
+diff --git a/core/src/net_connection.rs b/core/src/net_connection.rs
+index 320c75ae..370a3fe1 100644
+--- a/core/src/net_connection.rs
++++ b/core/src/net_connection.rs
+@@ -504,8 +504,16 @@ impl FlashRemoting {
+     ) -> OwnedFuture<(), Error> {
+         let queue = std::mem::take(&mut self.outgoing_queue);
+         let (messages, responder_handles): (Vec<_>, Vec<_>) = queue.into_iter().unzip();
++        let has_amf3 = messages.iter().any(|message: &Message| {
++            matches!(&message.contents, AmfValue::StrictArray { values, .. }
++                if values.iter().any(|value| matches!(value, AmfValue::AMF3(_))))
++        });
+         let packet = Packet {
+-            version: AMFVersion::AMF0,
++            version: if has_amf3 {
++                AMFVersion::AMF3
++            } else {
++                AMFVersion::AMF0
++            },
+             headers: self.headers.clone(),
+             messages,
+         };
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 389b7ba3..907b3ccf 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -1304,6 +1304,19 @@ impl Player {
+                 if let InputEvent::Ime(ime) = &event {
+                     text.ime(ime.clone(), context);
+                 }
++            } else if !key_press_handled
++                && let InputEvent::TextInput { codepoint } = &event
++                && let Some(target) = context
++                    .focus_tracker
++                    .get()
++                    .and_then(|focus| focus.as_displayobject().object2())
++            {
++                // Flex 4 text is drawn by its own code, which only listens to this event.
++                let text = AvmString::new_utf8(context.gc(), codepoint.to_string());
++                let mut activation = Avm2Activation::from_nothing(context);
++                let event =
++                    Avm2EventObject::text_event(&mut activation, "textInput", text, true, true);
++                Avm2::dispatch_event(activation.context, event, target.into());
+             }
+ 
+             // KeyPress events also take precedence over tabbing.
+diff --git a/tests/tests/swfs/avm2/amf_array_serialization/output.ruffle.txt b/tests/tests/swfs/avm2/amf_array_serialization/output.ruffle.txt
+index 0948dd21..51937296 100644
+--- a/tests/tests/swfs/avm2/amf_array_serialization/output.ruffle.txt
++++ b/tests/tests/swfs/avm2/amf_array_serialization/output.ruffle.txt
+@@ -14,4 +14,4 @@ Navigator::fetch:
+   URL: http://localhost:8000/
+   Method: POST
+   Mime-Type: application/x-amf
+-  Body: [00, 00, 00, 00, 00, 01, 00, 0E, 74, 65, 73, 74, 2E, 61, 76, 6D, 32, 2E, 61, 6D, 66, 33, 00, 02, 2F, 31, 00, 00, 00, D3, 0A, 00, 00, 00, 06, 08, 00, 00, 00, 02, 00, 01, 30, 02, 00, 07, 64, 65, 6E, 73, 65, 5F, 30, 00, 01, 31, 02, 00, 07, 64, 65, 6E, 73, 65, 5F, 31, 00, 00, 09, 08, 00, 00, 00, 06, 00, 01, 30, 02, 00, 08, 73, 70, 61, 72, 73, 65, 5F, 30, 00, 01, 35, 02, 00, 08, 73, 70, 61, 72, 73, 65, 5F, 35, 00, 00, 09, 08, 00, 00, 00, 01, 00, 01, 30, 02, 00, 07, 6D, 69, 78, 65, 64, 5F, 30, 00, 0B, 63, 75, 73, 74, 6F, 6D, 5F, 70, 72, 6F, 70, 02, 00, 0C, 63, 75, 73, 74, 6F, 6D, 5F, 76, 61, 6C, 75, 65, 00, 00, 09, 03, 00, 01, 30, 02, 00, 06, 66, 61, 6B, 65, 5F, 30, 00, 06, 6C, 65, 6E, 67, 74, 68, 00, 3F, F0, 00, 00, 00, 00, 00, 00, 00, 00, 09, 0B, 42, 78, 56, AA, 0C, 80, 00, 00, 00, 00, 08, 00, 00, 00, 01, 00, 01, 30, 08, 00, 00, 00, 02, 00, 01, 30, 02, 00, 06, 64, 65, 65, 70, 5F, 30, 00, 01, 31, 02, 00, 06, 64, 65, 65, 70, 5F, 31, 00, 00, 09, 00, 00, 09]
++  Body: [00, 03, 00, 00, 00, 01, 00, 0E, 74, 65, 73, 74, 2E, 61, 76, 6D, 32, 2E, 61, 6D, 66, 33, 00, 02, 2F, 31, 00, 00, 00, 96, 0A, 00, 00, 00, 06, 11, 09, 05, 01, 06, 0F, 64, 65, 6E, 73, 65, 5F, 30, 06, 0F, 64, 65, 6E, 73, 65, 5F, 31, 11, 09, 03, 03, 35, 06, 11, 73, 70, 61, 72, 73, 65, 5F, 35, 01, 06, 11, 73, 70, 61, 72, 73, 65, 5F, 30, 11, 09, 03, 17, 63, 75, 73, 74, 6F, 6D, 5F, 70, 72, 6F, 70, 06, 19, 63, 75, 73, 74, 6F, 6D, 5F, 76, 61, 6C, 75, 65, 01, 06, 0F, 6D, 69, 78, 65, 64, 5F, 30, 11, 0A, 0B, 01, 03, 30, 06, 0D, 66, 61, 6B, 65, 5F, 30, 0D, 6C, 65, 6E, 67, 74, 68, 04, 01, 01, 11, 08, 01, 42, 78, 56, AA, 0C, 80, 00, 00, 11, 09, 03, 01, 09, 05, 01, 06, 0D, 64, 65, 65, 70, 5F, 30, 06, 0D, 64, 65, 65, 70, 5F, 31]
+diff --git a/web/packages/core/src/internal/player/inner.tsx b/web/packages/core/src/internal/player/inner.tsx
+index c930d767..9ae90786 100644
+--- a/web/packages/core/src/internal/player/inner.tsx
++++ b/web/packages/core/src/internal/player/inner.tsx
+@@ -1401,7 +1401,7 @@ export class InnerPlayer {
+      * Opens the hardware acceleration info modal.
+      */
+     private openHardwareAccelerationModal(): void {
+-        this.hardwareAccelerationModal.classList.remove("hidden");
++        console.warn("No hardware acceleration: Flash may be slow.");
+     }
+ 
+     /**
+diff --git a/web/packages/core/src/polyfills.ts b/web/packages/core/src/polyfills.ts
+index 33f83704..cccc6819 100644
+--- a/web/packages/core/src/polyfills.ts
++++ b/web/packages/core/src/polyfills.ts
+@@ -84,6 +84,10 @@ let frames: HTMLCollectionOf<HTMLFrameElement>;
+  *
+  */
+ function polyfillFrames(): void {
++    // navegador-win7: o pagina.js já roda em cada quadro, e só traz o Ruffle onde há Flash.
++    if (!isExtension) {
++        return;
++    }
+     // Create live collections to track embed tags.
+     iframes = iframes ?? document.getElementsByTagName("iframe");
+     frames = frames ?? document.getElementsByTagName("frame");
+diff --git a/core/src/avm2/globals/flash/text/engine/TextBlock.as b/core/src/avm2/globals/flash/text/engine/TextBlock.as
+index 8a2bd333..d9929d52 100644
+--- a/core/src/avm2/globals/flash/text/engine/TextBlock.as
++++ b/core/src/avm2/globals/flash/text/engine/TextBlock.as
+@@ -142,5 +142,61 @@ package flash.text.engine {
+         public native function get lastLine():TextLine;
+ 
+         public native function releaseLines(start:TextLine, end:TextLine):void;
++
++        public function getTextLineAtCharIndex(charIndex:int):TextLine {
++            for (var line:TextLine = this.firstLine; line != null; line = line.nextLine) {
++                if (charIndex >= line.textBlockBeginIndex && charIndex < line.textBlockBeginIndex + line.rawTextLength) {
++                    return line;
++                }
++            }
++            return null;
++        }
++
++        // Whether nothing may come between this character and the one before: the second half of a
++        // surrogate pair, or a combining mark.
++        private function isInsideAtom(text:String, index:int):Boolean {
++            var code:Number = text.charCodeAt(index);
++            return (code >= 0xDC00 && code <= 0xDFFF) || (code >= 0x0300 && code <= 0x036F);
++        }
++
++        public function findNextAtomBoundary(afterCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = afterCharIndex + 1;
++            while (index < text.length && isInsideAtom(text, index)) {
++                index++;
++            }
++            return Math.min(index, text.length);
++        }
++
++        public function findPreviousAtomBoundary(beforeCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = beforeCharIndex - 1;
++            while (index > 0 && isInsideAtom(text, index)) {
++                index--;
++            }
++            return Math.max(index, 0);
++        }
++
++        private function isSpace(text:String, index:int):Boolean {
++            return text.charCodeAt(index) <= 0x20 || text.charCodeAt(index) == 0xA0;
++        }
++
++        public function findNextWordBoundary(afterCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = afterCharIndex + 1;
++            while (index < text.length && isSpace(text, index) == isSpace(text, index - 1)) {
++                index++;
++            }
++            return Math.min(index, text.length);
++        }
++
++        public function findPreviousWordBoundary(beforeCharIndex:int):int {
++            var text:String = this.content.rawText;
++            var index:int = beforeCharIndex - 1;
++            while (index > 0 && isSpace(text, index) == isSpace(text, index - 1)) {
++                index--;
++            }
++            return Math.max(index, 0);
++        }
+     }
+ }
+diff --git a/core/src/avm2/globals/flash/text/engine/TextLine.as b/core/src/avm2/globals/flash/text/engine/TextLine.as
+index 32e0c605..91c18c5a 100644
+--- a/core/src/avm2/globals/flash/text/engine/TextLine.as
++++ b/core/src/avm2/globals/flash/text/engine/TextLine.as
+@@ -110,13 +110,11 @@ package flash.text.engine {
+         }
+ 
+         public function getAtomTextBlockBeginIndex(index:int):int {
+-            stub_method("flash.text.engine.TextLine", "getAtomTextBlockBeginIndex");
+-            return 0;
++            return this.textBlockBeginIndex + index;
+         }
+ 
+         public function getAtomTextBlockEndIndex(index:int):int {
+-            stub_method("flash.text.engine.TextLine", "getAtomTextBlockEndIndex");
+-            return 0;
++            return this.textBlockBeginIndex + index + 1;
+         }
+ 
+         public function getAtomTextRotation(index:int):String {

@@ -22,9 +22,8 @@ impl FromWinitKeyEvent for Key {
         let named_key = match key_event.logical_key {
             WinitKey::Named(named_key) => named_key,
             WinitKey::Character(ref string) => return Key::Character(string.to_string()),
-            WinitKey::Unidentified(_) | WinitKey::Dead(_) => {
-                return Key::Named(NamedKey::Unidentified);
-            },
+            WinitKey::Dead(_) => return Key::Named(NamedKey::Dead),
+            WinitKey::Unidentified(_) => return Key::Named(NamedKey::Unidentified),
         };
 
         match named_key {
@@ -588,4 +587,39 @@ pub fn keyboard_event_from_winit(key_event: &KeyEvent, state: ModifiersState) ->
         false,
         false,
     )
+}
+
+/// Os eventos de uma tecla: quase sempre um. O winit só põe o texto em `logical_key` quando a tecla é uma letra e o texto,
+/// uma só; o acento sozinho (til e espaço), os dois acentos seguidos, o acento antes de uma letra que não o aceita e o
+/// texto mandado por outro programa só vêm em `text`.
+pub fn eventos(key_event: &KeyEvent, state: ModifiersState) -> Vec<KeyboardEvent> {
+    let evento = keyboard_event_from_winit(key_event, state);
+    let texto = key_event.text.as_deref().filter(|_| key_event.state == ElementState::Pressed && (!state.control_key() || state.alt_key()));
+    letras(&evento.event.key, texto).into_iter().map(|key| {
+        let mut e = evento.clone();
+        e.event.key = key;
+        e
+    }).collect()
+}
+
+fn letras(key: &Key, texto: Option<&str>) -> Vec<Key> {
+    match texto {
+        Some(t) if !t.is_empty() && !t.contains(char::is_control) && !matches!(key, Key::Character(c) if c == t) => {
+            t.chars().map(|c| Key::Character(c.to_string())).collect()
+        }
+        _ => vec![key.clone()],
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn o_acento_sozinho_sai() {
+    let c = |s: &str| Key::Character(s.into());
+    let morta = Key::Named(NamedKey::Dead);
+    assert_eq!(letras(&c("ã"), Some("ã")), [c("ã")]);
+    assert_eq!(letras(&c(" "), Some("~")), [c("~")]);
+    assert_eq!(letras(&c("b"), Some("~b")), [c("~"), c("b")]);
+    assert_eq!(letras(&morta, Some("~~")), [c("~"), c("~")]);
+    assert_eq!(letras(&morta, None), [morta]);
+    assert_eq!(letras(&Key::Named(NamedKey::Enter), Some("\r")), [Key::Named(NamedKey::Enter)]);
 }

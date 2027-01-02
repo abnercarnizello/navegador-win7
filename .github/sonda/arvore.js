@@ -1,0 +1,4 @@
+// A árvore do que está na página, com tamanho e o que esconde cada parte.
+(() => { const o = []; const v = (e, n) => { if (/^(SCRIPT|STYLE|LINK|META)$/.test(e.tagName) || o.length > 220) return; const s = getComputedStyle(e), r = e.getBoundingClientRect();
+  o.push(" ".repeat(n) + e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + " " + [r.x, r.y, r.width, r.height].map(Math.round) + (s.opacity !== "1" ? " op=" + s.opacity : "") + (s.display === "none" ? " NONE" : "") + (s.visibility !== "visible" ? " " + s.visibility : "") + (s.animationName !== "none" ? " anim=" + s.animationName + "/" + s.animationDuration : "") + (s.transform !== "none" ? " " + s.transform : "") + (e.childElementCount ? "" : " '" + e.textContent.slice(0, 40) + "'"));
+  for (const c of e.children) v(c, n + 1); }; v(document.body, 0); return o.join("\n"); })()

@@ -1,0 +1,816 @@
+diff --git a/js/crates/j8bytecode/src/wasm_module.rs b/js/crates/j8bytecode/src/wasm_module.rs
+index eb53ff0..88d360c 100644
+--- a/js/crates/j8bytecode/src/wasm_module.rs
++++ b/js/crates/j8bytecode/src/wasm_module.rs
+@@ -277,7 +277,9 @@ pub enum WasmSegmentMode {
+ pub struct WasmElement {
+     pub mode: WasmSegmentMode,
+     pub element: WasmRefType,
++    /// Functions if `functions`, otherwise initializers in [`WasmModule::inits`].
+     pub items: Box<[u32]>,
++    pub functions: bool,
+ }
+ 
+ #[derive(Clone, Debug)]
+diff --git a/js/crates/j8compiler/src/wasm.rs b/js/crates/j8compiler/src/wasm.rs
+index 1a87bb7..319e329 100644
+--- a/js/crates/j8compiler/src/wasm.rs
++++ b/js/crates/j8compiler/src/wasm.rs
+@@ -273,14 +273,9 @@ impl ModuleBuilder<'_> {
+                         ElementKind::Declared => WasmSegmentMode::Declared,
+                         ElementKind::Active { table_index, offset_expr } => WasmSegmentMode::Active { index: table_index.unwrap_or(0), offset: self.init(&offset_expr)? },
+                     };
++                    let functions = matches!(el.items, ElementItems::Functions(_));
+                     let (element, items) = match el.items {
+-                        ElementItems::Functions(fs) => {
+-                            let mut items = Vec::new();
+-                            for f in fs {
+-                                items.push(self.function_ref(f?)?);
+-                            }
+-                            (WasmRefType { nullable: false, heap: WasmHeapType::Func }, items)
+-                        }
++                        ElementItems::Functions(fs) => (WasmRefType { nullable: false, heap: WasmHeapType::Func }, fs.into_iter().collect::<Result<Vec<_>, _>>()?),
+                         ElementItems::Expressions(t, es) => {
+                             let mut items = Vec::new();
+                             for x in es {
+@@ -289,7 +284,7 @@ impl ModuleBuilder<'_> {
+                             (t.convert(), items)
+                         }
+                     };
+-                    self.module.elements.push(WasmElement { mode, element, items: items.into() });
++                    self.module.elements.push(WasmElement { mode, element, items: items.into(), functions });
+                 }
+             }
+             Payload::DataSection(r) => {
+diff --git a/js/crates/j8compiler/src/wasm/init.rs b/js/crates/j8compiler/src/wasm/init.rs
+index 56de70e..7819a00 100644
+--- a/js/crates/j8compiler/src/wasm/init.rs
++++ b/js/crates/j8compiler/src/wasm/init.rs
+@@ -152,13 +152,4 @@ impl ModuleBuilder<'_> {
+         self.module.inits.push(f);
+         Ok(u32::try_from(self.module.inits.len() - 1).unwrap_or(0))
+     }
+-
+-    /// An initializer returning a reference to function `f`.
+-    pub(super) fn function_ref(&mut self, f: u32) -> Result<u32, WasmError> {
+-        let mut e = Emitter::new(1, false);
+-        e.wide(Op::RefFunc, 0, f);
+-        e.op(Op::ReturnN, 0, 0, 1);
+-        self.module.inits.push(WasmFunction { ty: u32::MAX, params: 0, results: 1, code: e.finish(0)?, handlers: alloc::boxed::Box::new([]) });
+-        Ok(u32::try_from(self.module.inits.len() - 1).unwrap_or(0))
+-    }
+ }
+diff --git a/js/crates/j8cranelift/src/lib.rs b/js/crates/j8cranelift/src/lib.rs
+index ed53e1a..763d73a 100644
+--- a/js/crates/j8cranelift/src/lib.rs
++++ b/js/crates/j8cranelift/src/lib.rs
+@@ -95,15 +95,14 @@ impl Tier for Cranelift {
+         if !self.waits {
+             let f = f.owned();
+             let job = Box::new(move |c: &mut Compiler, batch: &mut Batch| match c.compile(isa, &f) {
+-                Some(codes) => batch.add(codes, move |at, memory| f.install(Some(wasm_machine(at, memory)))),
++                Some(code) => batch.add([code, Vec::new()], move |at, memory| f.install(Some(wasm_machine(at[0], f.loops, memory)))),
+                 None => f.install(None),
+             });
+             return if Workers::take(Waiting::new(0, 0, job)) { Compiled::Coming } else { Compiled::Never };
+         }
+-        let made = Compiler::default().compile(isa, f).and_then(|codes| {
+-            let sizes = [codes[0].len(), codes[1].len()];
+-            let memory = Executable::new(&codes.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+-            Some(wasm_machine(places(memory.base(), sizes), Arc::new(memory)))
++        let made = Compiler::default().compile(isa, f).and_then(|code| {
++            let memory = Executable::new(&[&code])?;
++            Some(wasm_machine(memory.base(), f.loops, Arc::new(memory)))
+         });
+         if made.is_none() && std::env::var_os("J8_WASM_REFUSED").is_some() {
+             std::eprintln!("wasm: no machine code for a function of {} instructions", f.code.insns.len());
+@@ -171,9 +170,10 @@ impl Tier for Cranelift {
+     }
+ }
+ 
+-/// The entries of a function of WebAssembly at these addresses.
+-fn wasm_machine(at: [usize; 2], memory: Arc<Executable>) -> (WasmMachine, WasmMemoryOwner) {
+-    (WasmMachine { call: at[0] as u64, osr: at[1] as u64 }, Box::new(memory))
++/// The entry of a function of WebAssembly at this address, for calls or at its loops.
++fn wasm_machine(at: usize, loops: bool, memory: Arc<Executable>) -> (WasmMachine, WasmMemoryOwner) {
++    let at = at as u64;
++    (if loops { WasmMachine { call: 0, osr: at } } else { WasmMachine { call: at, osr: 0 } }, Box::new(memory))
+ }
+ 
+ /// Where two pieces of code of one function are, when the first is at `base`; that of an empty second one is the first's.
+@@ -407,12 +407,10 @@ struct Compiler {
+ }
+ 
+ impl Compiler {
+-    /// The machine code of `f` for calls, and that for entering its loops.
+-    fn compile(&mut self, isa: &OwnedTargetIsa, f: &WasmJitFunction<'_>) -> Option<[Vec<u8>; 2]> {
++    /// The machine code of `f` for calls, or that for entering its loops.
++    fn compile(&mut self, isa: &OwnedTargetIsa, f: &WasmJitFunction<'_>) -> Option<Vec<u8>> {
+         let blocks = blocks::Blocks::new(f)?;
+-        let call = self.code(isa, f, &blocks, Kind::Call)?;
+-        let osr = if blocks.loops.is_empty() { Vec::new() } else { self.code(isa, f, &blocks, Kind::Osr)? };
+-        Some([call, osr])
++        self.code(isa, f, &blocks, if f.loops { Kind::Osr } else { Kind::Call })
+     }
+ 
+     fn code(&mut self, isa: &OwnedTargetIsa, f: &WasmJitFunction<'_>, blocks: &blocks::Blocks, kind: Kind) -> Option<Vec<u8>> {
+diff --git a/js/crates/j8executor/src/lookups.rs b/js/crates/j8executor/src/lookups.rs
+index d8fa82a..2a69e4e 100644
+--- a/js/crates/j8executor/src/lookups.rs
++++ b/js/crates/j8executor/src/lookups.rs
+@@ -146,8 +146,8 @@ pub fn spread(x: usize, y: u64, size: usize) -> usize {
+ }
+ 
+ impl Lookups {
+-    const SIZE: usize = 1 << 14;
+-    const STORED: usize = 1 << 12;
++    const SIZE: usize = 1 << 12;
++    const STORED: usize = 1 << 10;
+     const CONSTANTS: usize = 1 << 5;
+     /// So many names are kept when the code with some goes.
+     const NAMES: usize = 1 << 16;
+diff --git a/js/crates/j8executor/src/wasm.rs b/js/crates/j8executor/src/wasm.rs
+index 6761a49..78d8205 100644
+--- a/js/crates/j8executor/src/wasm.rs
++++ b/js/crates/j8executor/src/wasm.rs
+@@ -470,7 +470,7 @@ impl<'a, 'scope> WasmStore<'a, 'scope> {
+         let canon = |i: u32| ids[i as usize];
+         let count = |k: WasmExternKind, defined: usize| module.imported(k).count() + defined;
+         let (mut funcs, mut tables, mut memories, mut globals, mut tags) = (
+-            Self::slots(module.functions.len()),
++            Self::slots(compiled.functions.len()),
+             Self::slots(count(WasmExternKind::Table, module.tables.len())),
+             Self::slots(count(WasmExternKind::Memory, module.memories.len())),
+             Self::slots(count(WasmExternKind::Global, module.globals.len())),
+@@ -509,8 +509,8 @@ impl<'a, 'scope> WasmStore<'a, 'scope> {
+             js: WordSlot::new(0),
+         });
+         let instance = inst.get();
+-        for (i, f) in module.functions.iter().enumerate().skip(at[0]) {
+-            let func = mc.alloc(WasmFunc { canon: canon(f.ty), index: u32::try_from(i).unwrap_or(0), instance: GcSlot::from(inst), host: WordSlot::new(0), js: WordSlot::new(0) });
++        for (i, &ty) in compiled.functions.iter().enumerate().skip(at[0]) {
++            let func = mc.alloc(WasmFunc { canon: canon(ty), index: u32::try_from(i).unwrap_or(0), instance: GcSlot::from(inst), host: WordSlot::new(0), js: WordSlot::new(0) });
+             instance.funcs[i].set(mc.gc_scope(), Some(func));
+         }
+         for (i, g) in module.globals.iter().enumerate() {
+@@ -532,7 +532,7 @@ impl<'a, 'scope> WasmStore<'a, 'scope> {
+         for (i, el) in module.elements.iter().enumerate() {
+             let mut items = Vec::with_capacity(el.items.len());
+             for &x in &el.items {
+-                items.push(self.eval(instance, x)?.0);
++                items.push(if el.functions { instance.funcs[x as usize].get().map_or(0, Ptr::of) } else { self.eval(instance, x)?.0 });
+             }
+             instance.elems[i].set(mc.gc_scope(), Some(WasmCells::alloc(mc, items)));
+         }
+diff --git a/js/crates/j8executor/src/wasm/entity.rs b/js/crates/j8executor/src/wasm/entity.rs
+index bd71444..14d100c 100644
+--- a/js/crates/j8executor/src/wasm/entity.rs
++++ b/js/crates/j8executor/src/wasm/entity.rs
+@@ -2,11 +2,13 @@ use alloc::boxed::Box;
+ use alloc::sync::Arc;
+ use alloc::vec::Vec;
+ use core::cell::UnsafeCell;
+-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
++use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
++use core::time::Duration;
++use std::sync::{Mutex, PoisonError};
+ 
+-use j8bytecode::{WasmGlobalType, WasmHandler, WasmMemoryType, WasmModule, WasmTableType};
++use j8bytecode::{Insn, Table, WasmFunction, WasmGlobalType, WasmHandler, WasmMemoryType, WasmModule, WasmTableType};
+ use j8framework::paragc::{Tlab, WORD_POINTER_MIN, word_pointer};
+-use j8framework::{Collect, ExternalCharge, GcSlot, IsoCell, Layout, Mutation, ScopeLocal, SharedMemory, Static, WordSlot, gc_from_raw};
++use j8framework::{deflated, inflate, Collect, ExternalCharge, GcSlot, IsoCell, Layout, Mutation, ScopeLocal, SharedMemory, Static, WordSlot, gc_from_raw};
+ use j8lockfree::{AtomicRefCell, OnceBox};
+ 
+ use super::gc::WasmObject;
+@@ -42,21 +44,25 @@ pub struct Code {
+     pub machine: OnceBox<WasmMachine>,
+     /// What keeps the machine code.
+     pub memory: OnceBox<super::jit::WasmMemoryOwner>,
++    /// Where that is entered at a loop, and what keeps it, once compiled (none if it could not be).
++    pub entrance: OnceBox<Option<(u64, super::jit::WasmMemoryOwner)>>,
+     /// Whether a JIT is to say when it has the machine code.
+     pub asked: AtomicBool,
++    /// Whether it is to say when it has `entrance`.
++    pub asked_entrance: AtomicBool,
+     pub calls: AtomicU32,
+     pub loops: AtomicU32,
+ }
+ 
+ impl Code {
+-    fn new(f: &j8bytecode::WasmFunction, memory64: Option<bool>, imports: u32, of: &WasmCompiled, index: Option<usize>) -> Self {
++    fn new(f: j8bytecode::WasmFunction, memory64: Option<bool>, imports: u32, of: &WasmCompiled, index: Option<usize>) -> Self {
+         let outputs = f.code.insns.iter().filter(|w| w.op() == Some(j8bytecode::Op::ReturnN)).map(|w| u32::from(w.b())).max().unwrap_or(0);
+         Self {
+-            code: f.code.clone(),
+-            handlers: f.handlers.clone(),
++            registers: u32::from(f.code.registers),
++            code: f.code,
++            handlers: f.handlers,
+             params: f.params,
+             results: f.results,
+-            registers: u32::from(f.code.registers),
+             outputs,
+             memory64,
+             imports,
+@@ -66,7 +72,9 @@ impl Code {
+             entry: index.and_then(|i| i.checked_sub(imports as usize)),
+             machine: OnceBox::default(),
+             memory: OnceBox::default(),
++            entrance: OnceBox::default(),
+             asked: AtomicBool::new(false),
++            asked_entrance: AtomicBool::new(false),
+             calls: AtomicU32::new(0),
+             loops: AtomicU32::new(0),
+         }
+@@ -83,8 +91,84 @@ impl Code {
+     }
+ }
+ 
++/// A module's functions until each is first called. Most of a large module's never are, so what is left once it has settled is made small, and
++/// comes back when one is.
++#[derive(Default)]
++struct Waiting {
++    functions: Vec<WasmFunction>,
++    /// Of each function the pack that has its instructions, counted from 1, and how many they are.
++    places: Vec<(u32, u32)>,
++    packs: Vec<Pack>,
++}
++
++/// The instructions of some functions, one after the other, made small.
++struct Pack {
++    functions: Box<[u32]>,
++    bytes: Box<[u8]>,
++}
++
++impl Waiting {
++    /// About how many bytes of instructions go together: all have to be read for the first call of one.
++    const PACK: usize = 16 << 10;
++
++    fn new(functions: Vec<WasmFunction>) -> Self {
++        Self { places: alloc::vec![(0, 0); functions.len()], functions, packs: Vec::new() }
++    }
++
++    /// Function `i`, which nobody asked for before.
++    fn take(&mut self, i: usize) -> WasmFunction {
++        let mut function = core::mem::take(&mut self.functions[i]);
++        if let Some(pack) = (self.places[i].0 as usize).checked_sub(1) {
++            function.code.insns = self.unpacked(pack, i);
++        }
++        // What is around its code goes soon.
++        function.code.settle();
++        function
++    }
++
++    /// The instructions of function `i` in that pack, which stays as it is for the others in it.
++    fn unpacked(&self, pack: usize, i: usize) -> Table<Insn> {
++        let Pack { functions, bytes } = &self.packs[pack];
++        let len = |f: u32| self.places[f as usize].1 as usize;
++        let mut room = alloc::vec![0; functions.iter().map(|&f| len(f)).sum::<usize>() * size_of::<Insn>()];
++        inflate(bytes, &mut room);
++        let before = functions.iter().take_while(|&&f| f as usize != i).map(|&f| len(f)).sum::<usize>();
++        room.as_chunks().0[before..][..self.places[i].1 as usize].iter().map(|&word| Insn::from_bits(u64::from_ne_bytes(word))).collect()
++    }
++
++    /// Makes the next functions from `from` on small that wait. Returns where to go on, if there are more.
++    fn pack(&mut self, from: usize) -> Option<usize> {
++        let (mut functions, mut room, mut at) = (Vec::new(), Vec::new(), from);
++        while room.len() < Self::PACK && at < self.functions.len() {
++            let insns = &self.functions[at].code.insns;
++            if !insns.is_empty() {
++                room.extend(insns.iter().flat_map(|insn| insn.bits().to_ne_bytes()));
++                functions.push(u32::try_from(at).ok()?);
++            }
++            at += 1;
++        }
++        if !functions.is_empty() && let Some(bytes) = deflated(&room) {
++            let pack = u32::try_from(self.packs.len() + 1).ok()?;
++            for &f in &functions {
++                let code = &mut self.functions[f as usize].code;
++                self.places[f as usize] = (pack, u32::try_from(core::mem::take(&mut code.insns).len()).ok()?);
++                // The rest of it would keep the memory around its instructions.
++                code.settle();
++            }
++            self.packs.push(Pack { functions: functions.into(), bytes: bytes.into() });
++        }
++        (at < self.functions.len()).then_some(at)
++    }
++}
++
+ pub struct WasmCompiled {
++    /// Without its functions, which are in `waiting`.
+     pub module: WasmModule,
++    /// The type of each function, imported ones first.
++    pub functions: Box<[u32]>,
++    waiting: Mutex<Waiting>,
++    /// How many functions were called up to now.
++    called: AtomicU32,
+     code: Box<[OnceBox<Arc<Code>>]>,
+     inits: Box<[OnceBox<Arc<Code>>]>,
+     /// The machine entry of each defined function, zero until it has one.
+@@ -103,12 +187,14 @@ pub struct WasmTypeOf {
+ }
+ 
+ impl From<WasmModule> for WasmCompiled {
+-    fn from(module: WasmModule) -> Self {
+-        let code = module.functions.iter().map(|_| OnceBox::default()).collect();
++    fn from(mut module: WasmModule) -> Self {
++        let waiting = Waiting::new(core::mem::take(&mut module.functions));
++        let functions: Box<[u32]> = waiting.functions.iter().map(|f| f.ty).collect();
++        let code = functions.iter().map(|_| OnceBox::default()).collect();
+         let inits = module.inits.iter().map(|_| OnceBox::default()).collect();
+         // The imported functions come first in `functions`.
+         let imported = module.imports.iter().filter(|i| matches!(i.kind, j8bytecode::WasmImportKind::Func(_))).count();
+-        let entries = module.functions.iter().skip(imported).map(|_| AtomicU64::new(0)).collect();
++        let entries = functions.iter().skip(imported).map(|_| AtomicU64::new(0)).collect();
+         let imports = u32::try_from(imported).unwrap_or(u32::MAX);
+         let imported = module.imports.iter().filter_map(|i| if let j8bytecode::WasmImportKind::Global(g) = &i.kind { Some(g.content) } else { None });
+         let globals = imported.chain(module.globals.iter().map(|g| g.ty.content)).collect();
+@@ -118,7 +204,7 @@ impl From<WasmModule> for WasmCompiled {
+             let depth = sub.supertype.and_then(|s| types.get(s as usize)).map_or(0, |s| s.depth + 1);
+             types.push(WasmTypeOf { sub: sub.clone(), depth });
+         }
+-        Self { module, code, inits, entries, imports, globals, types: types.into() }
++        Self { module, functions, waiting: Mutex::new(waiting), called: AtomicU32::new(0), code, inits, entries, imports, globals, types: types.into() }
+     }
+ }
+ 
+@@ -134,11 +220,52 @@ impl WasmCompiled {
+ 
+     /// As [`Self::code`], which stays as long as this.
+     pub fn code_here(&self, index: u32) -> &Arc<Code> {
+-        self.code[index as usize].get_or_init(|| Arc::new(Code::new(&self.module.functions[index as usize], self.memory64(), self.imports, self, Some(index as usize))))
++        let place = &self.code[index as usize];
++        if let Some(code) = place.get() {
++            return code;
++        }
++        // Only one thread takes it from there.
++        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
++        place.get_or_init(|| {
++            self.called.fetch_add(1, Ordering::Relaxed);
++            Arc::new(Code::new(waiting.take(index as usize), self.memory64(), self.imports, self, Some(index as usize)))
++        })
++    }
++
++    /// Has the code of functions that nobody calls made small, once no others were called for a while.
++    pub fn rest(self: &Arc<Self>) {
++        /// Modules with less are not worth a thread.
++        const MUCH: usize = 1 << 20;
++        const QUIET: Duration = Duration::from_secs(3);
++        /// No more than so many meanwhile.
++        const FEW: u32 = 16;
++        let size: usize = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).functions.iter().map(|f| size_of_val(&*f.code.insns)).sum();
++        if size < MUCH {
++            return;
++        }
++        let this = Arc::downgrade(self);
++        let work = move || {
++            let mut called = 0;
++            loop {
++                std::thread::sleep(QUIET);
++                let Some(this) = this.upgrade() else { return };
++                let now = this.called.load(Ordering::Relaxed);
++                if now - called <= FEW {
++                    let mut next = Some(0);
++                    while let Some(from) = next {
++                        next = this.waiting.lock().unwrap_or_else(PoisonError::into_inner).pack(from);
++                    }
++                    return;
++                }
++                called = now;
++            }
++        };
++        // Without a thread they stay as they are.
++        let _ = std::thread::Builder::new().name("wasm-rest".into()).stack_size(256 << 10).spawn(work);
+     }
+ 
+     pub fn init(&self, index: u32) -> Arc<Code> {
+-        self.inits[index as usize].get_or_init(|| Arc::new(Code::new(&self.module.inits[index as usize], self.memory64(), self.imports, self, None))).clone()
++        self.inits[index as usize].get_or_init(|| Arc::new(Code::new(self.module.inits[index as usize].clone(), self.memory64(), self.imports, self, None))).clone()
+     }
+ }
+ 
+@@ -221,8 +348,8 @@ pub struct Bytes {
+ }
+ 
+ enum Held {
+-    /// By one thread, which moves them to have more.
+-    Own(UnsafeCell<Vec<u8>>),
++    /// By one thread. As those of several, they have addresses for all that they may grow to: they never move, and what nobody has written takes no memory.
++    Own(Arc<SharedMemory>),
+     /// By memories of several threads.
+     Shared(Arc<SharedMemory>),
+ }
+@@ -236,12 +363,9 @@ impl Bytes {
+     /// The bytes. Other threads may read and write those of a shared memory at any time, which gives the page wrong numbers if it does not order them itself:
+     /// look at each byte once, and never decide by what a byte was a moment ago.
+     pub fn slice(&self) -> &mut [u8] {
+-        match &self.data {
+-            // SAFETY: of this thread only.
+-            Held::Own(data) => unsafe { &mut *data.get() },
+-            // SAFETY: they have memory for as long as `self` lives, and never move.
+-            Held::Shared(memory) => unsafe { core::slice::from_raw_parts_mut(memory.ptr().as_ptr(), memory.len()) },
+-        }
++        let (Held::Own(memory) | Held::Shared(memory)) = &self.data;
++        // SAFETY: they have memory for as long as `self` lives, and never move.
++        unsafe { core::slice::from_raw_parts_mut(memory.ptr().as_ptr(), memory.len()) }
+     }
+ 
+     /// The memory, if other threads can have it too.
+@@ -253,14 +377,9 @@ impl Bytes {
+     /// would be above `most`.
+     pub fn grow(&self, by: usize, most: usize, more: ExternalCharge) -> Option<usize> {
+         let old = match &self.data {
+-            Held::Own(data) => {
+-                // SAFETY: of this thread only.
+-                let data = unsafe { &mut *data.get() };
+-                let old = data.len();
+-                let len = old.checked_add(by).filter(|&len| len <= most)?;
+-                data.try_reserve_exact(by).ok()?;
+-                data.resize(len, 0);
+-                old
++            Held::Own(memory) => {
++                memory.len().checked_add(by).filter(|&len| len <= most)?;
++                memory.grow_by(by)?
+             }
+             // It has a maximum itself, which is the same for all threads.
+             Held::Shared(memory) => memory.grow_by(by)?,
+@@ -297,14 +416,8 @@ impl WasmMemory<'_> {
+     /// have one that is `shared`, which only does something if `ty` says so too.
+     pub fn new(ty: WasmMemoryType, shared: bool, charge: ExternalCharge) -> Option<Self> {
+         let n = Self::initial_bytes(ty)?;
+-        let data = if shared && ty.shared {
+-            Held::Shared(SharedMemory::new(n, Some(Self::most_bytes(ty)))?)
+-        } else {
+-            let mut data = Vec::new();
+-            data.try_reserve_exact(n).ok()?;
+-            data.resize(n, 0);
+-            Held::Own(UnsafeCell::new(data))
+-        };
++        let memory = SharedMemory::new(n, Some(Self::most_bytes(ty)))?;
++        let data = if shared && ty.shared { Held::Shared(memory) } else { Held::Own(memory) };
+         Some(Self::with(ty, data, charge))
+     }
+ 
+diff --git a/js/crates/j8executor/src/wasm/jit.rs b/js/crates/j8executor/src/wasm/jit.rs
+index 4313317..f94f4b1 100644
+--- a/js/crates/j8executor/src/wasm/jit.rs
++++ b/js/crates/j8executor/src/wasm/jit.rs
+@@ -253,6 +253,8 @@ pub struct WasmJitFunction<'a> {
+     pub globals: &'a [j8bytecode::WasmValType],
+     /// The types of the module.
+     pub types: &'a [WasmTypeOf],
++    /// Whether the code is to be entered at its loops, by a call that is in one, instead of being called.
++    pub loops: bool,
+     /// The function's `Code`, which `step` takes.
+     pub this: u64,
+     pub step: u64,
+@@ -276,6 +278,10 @@ impl WasmJitFunction<'_> {
+     /// Gives the function its machine code, and what keeps that, or none if it cannot have any: the answer to `Compiled::Coming`, from any thread.
+     pub fn install(&self, made: Option<(WasmMachine, WasmMemoryOwner)>) {
+         let Some(code) = self.owner.downcast_ref::<Code>() else { return };
++        if self.loops {
++            code.entrance.get_or_init(|| made.map(|(machine, memory)| (machine.osr, memory)));
++            return;
++        }
+         let Some((machine, memory)) = made else {
+             let _ = code.machine.get_or_init(WasmMachine::default);
+             return;
+@@ -291,7 +297,8 @@ impl WasmJitFunction<'_> {
+ }
+ 
+ /// The entries of a compiled function: `call` with the parameter words in `io` (and the first `WasmCtx::PARAMS` of
+-/// them in registers), `osr` with every register in `io` and the instruction to resume at in `WasmCtx::osr`.
++/// them in registers), `osr` with every register in `io` and the instruction to resume at in `WasmCtx::osr`, or zero
++/// where that is asked for apart ([`WasmJitFunction::loops`]).
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct WasmMachine {
+     pub call: u64,
+@@ -513,7 +520,48 @@ impl WasmJit {
+         if counter.fetch_add(1, Ordering::Relaxed) < tier.threshold() || code.asked.swap(true, Ordering::Relaxed) {
+             return None;
+         }
+-        let f = WasmJitFunction {
++        let m = match tier.wasm(&Self::view(code, false)) {
++            Compiled::Ready(m) => m,
++            Compiled::Later => {
++                code.asked.store(false, Ordering::Relaxed);
++                return None;
++            }
++            Compiled::Coming => return code.machine.get().copied().filter(|m| m.call != 0),
++            Compiled::Never => WasmMachine::default(),
++        };
++        // Another isolate may have been first: the module is shared.
++        let m = *code.machine.get_or_init(|| m);
++        if let Some(cell) = code.entry() {
++            cell.store(m.call, Ordering::Release);
++        }
++        (m.call != 0).then_some(m)
++    }
++
++    /// Where `code` is entered at its loops, once it has machine code for calls. Only a call that began before that needs it, and it is as large as the rest: so
++    /// it is made for one that stays in a loop, not for the many that soon return.
++    fn entrance(store: &WasmStore<'_, '_>, code: &Arc<Code>) -> Option<u64> {
++        /// How many times as many turns as make a function hot.
++        const LONG: u32 = 10;
++        if let Some(made) = code.entrance.get() {
++            return made.as_ref().map(|&(at, _)| at);
++        }
++        let tier = store.tier?;
++        if code.loops.fetch_add(1, Ordering::Relaxed) < tier.threshold().saturating_mul(LONG) || code.asked_entrance.swap(true, Ordering::Relaxed) {
++            return None;
++        }
++        match tier.wasm(&Self::view(code, true)) {
++            Compiled::Later => code.asked_entrance.store(false, Ordering::Relaxed),
++            Compiled::Coming => {}
++            Compiled::Ready(_) | Compiled::Never => {
++                code.entrance.get_or_init(|| None);
++            }
++        }
++        code.entrance.get()?.as_ref().map(|&(at, _)| at)
++    }
++
++    /// `code` as a JIT sees it.
++    fn view(code: &Arc<Code>, loops: bool) -> WasmJitFunction<'_> {
++        WasmJitFunction {
+             code: &code.code,
+             owner: Arc::clone(code) as Arc<dyn core::any::Any + Send + Sync>,
+             params: u32::from(code.code.params),
+@@ -524,6 +572,7 @@ impl WasmJit {
+             entries: code.entries(),
+             globals: &code.globals,
+             types: &code.types,
++            loops,
+             this: Arc::as_ptr(code) as usize as u64,
+             step: Self::step as *const () as usize as u64,
+             object: Self::object as *const () as usize as u64,
+@@ -533,22 +582,7 @@ impl WasmJit {
+             indirect: Self::indirect as *const () as usize as u64,
+             call_ref: Self::call_ref as *const () as usize as u64,
+             poll: Self::poll as *const () as usize as u64,
+-        };
+-        let m = match tier.wasm(&f) {
+-            Compiled::Ready(m) => m,
+-            Compiled::Later => {
+-                code.asked.store(false, Ordering::Relaxed);
+-                return None;
+-            }
+-            Compiled::Coming => return code.machine.get().copied().filter(|m| m.call != 0),
+-            Compiled::Never => WasmMachine::default(),
+-        };
+-        // Another isolate may have been first: the module is shared.
+-        let m = *code.machine.get_or_init(|| m);
+-        if let Some(cell) = code.entry() {
+-            cell.store(m.call, Ordering::Release);
+         }
+-        (m.call != 0).then_some(m)
+     }
+ 
+     /// Runs `code`'s machine code `entry` as a call: the parameters are at `fp`, the results go there.
+@@ -562,10 +596,11 @@ impl WasmJit {
+     pub fn osr<'scope>(store: &mut WasmStore<'_, 'scope>, frames: &mut Vec<Activation<'scope>>) -> Result<(), WasmTrap> {
+         let Some(f) = frames.last() else { return Ok(()) };
+         let Some(m) = Self::looped(store, &f.code) else { return Ok(()) };
++        let Some(entrance) = Some(m.osr).filter(|&at| at != 0).or_else(|| Self::entrance(store, &f.code)) else { return Ok(()) };
+         let (instance, fp, n, results) = (f.instance, f.fp, f.code.registers as usize, f.code.outputs as usize);
+         store.ctx.osr = u64::try_from(f.pc).unwrap_or(u64::MAX);
+         store.reserve(fp + results);
+-        Self::run(store, m.osr, instance, fp, [n, results])?;
++        Self::run(store, entrance, instance, fp, [n, results])?;
+         frames.pop();
+         Ok(())
+     }
+diff --git a/js/crates/j8executor/src/wasm/js.rs b/js/crates/j8executor/src/wasm/js.rs
+index 888317b..6bbfa92 100644
+--- a/js/crates/j8executor/src/wasm/js.rs
++++ b/js/crates/j8executor/src/wasm/js.rs
+@@ -723,7 +723,9 @@ impl Js {
+         }
+         let module = WasmModule::compile_wasm(bytes).map_err(|e: WasmError| Self::error(a, realm, ERROR_COMPILE, &e.message))?;
+         Self::check(realm, &module, &options).map_err(|e| Self::error(a, realm, ERROR_COMPILE, &e))?;
+-        Ok(Compiled { code: Arc::new(WasmCompiled::from(module)), options })
++        let code = Arc::new(WasmCompiled::from(module));
++        code.rest();
++        Ok(Compiled { code, options })
+     }
+ 
+     fn validate<'scope>(a: &mut Scope<'scope, '_>, realm: Realm<'scope>, _: JsObject<'scope>, _: Value<'scope>, args: &[Value<'scope>]) -> Result<Value<'scope>, Error> {
+diff --git a/js/crates/j8framework/src/runtime.rs b/js/crates/j8framework/src/runtime.rs
+index 110e8be..6b2b0d4 100644
+--- a/js/crates/j8framework/src/runtime.rs
++++ b/js/crates/j8framework/src/runtime.rs
+@@ -24,6 +24,6 @@ pub use platform::Pool;
+ pub use platform::{AsyncJob, CodeSource, ModuleFingerprint, ModuleLoad, ModuleLookup, Platform, Settle, Task, TimerRequest, Timers};
+ pub use profiler::{Counter, FuncId, Profiler};
+ pub use scope::{Callback, CallbackRun, CodeKind, Invoke, Resume, Scope, Step, Visiting};
+-pub use script_text::{Reading, ScriptText};
++pub use script_text::{Reading, ScriptText, deflated, inflate};
+ pub use stack::{CallSite, Captured};
+ pub use terminate::{Answer, IsolateHandle, Termination, Wake};
+diff --git a/js/crates/j8framework/src/runtime/script_text.rs b/js/crates/j8framework/src/runtime/script_text.rs
+index b6c9677..6b9ff6b 100644
+--- a/js/crates/j8framework/src/runtime/script_text.rs
++++ b/js/crates/j8framework/src/runtime/script_text.rs
+@@ -116,6 +116,15 @@ impl ScriptText {
+         Reading(&self.0)
+     }
+ 
++    /// Texts that nobody reads and that were made small before go away again now, however short the time since somebody read them.
++    pub fn rest() {
++        for text in Packer::get().texts.iter().filter_map(Weak::upgrade).map(ScriptText) {
++            if !text.is_new() {
++                text.pack();
++            }
++        }
++    }
++
+     fn is_new(&self) -> bool {
+         self.0.paged().is_some_and(|p| matches!(p.packed, Packed::NotYet))
+     }
+@@ -271,15 +280,43 @@ impl Packer {
+ 
+ /// `text` in at most three quarters of its size.
+ fn compressed(text: &[u8]) -> Option<Pages> {
+-    let mut packed = Vec::with_capacity(text.len() / 4 * 3);
+-    let done = Compress::new(Compression::fast(), false).compress_vec(text, &mut packed, FlushCompress::Finish);
+-    matches!(done, Ok(Status::StreamEnd)).then(|| packed.as_slice().into())
++    deflated(text).map(|packed| packed.as_slice().into())
++}
++
++/// `bytes` made small, or none if that is no smaller.
++pub fn deflated(bytes: &[u8]) -> Option<Vec<u8>> {
++    let mut packed = Vec::with_capacity(bytes.len() / 4 * 3);
++    let done = Compress::new(Compression::fast(), false).compress_vec(bytes, &mut packed, FlushCompress::Finish);
++    matches!(done, Ok(Status::StreamEnd)).then_some(packed)
++}
++
++/// Fills `room` with what [`deflated`] made small.
++pub fn inflate(packed: &[u8], room: &mut [u8]) {
++    let done = Decompress::new(false).decompress(packed, room, FlushDecompress::Finish);
++    assert!(matches!(done, Ok(Status::StreamEnd)), "what was packed can be unpacked");
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_text_goes_again_at_once_when_asked_to() {
++        let text = ScriptText::below(0, &"function f(a, b) { return a + b }\n".repeat(2000));
++        let away = || text.0.paged().is_some_and(|p| p.away);
++        ScriptText::rest();
++        assert!(!away(), "it was not made small yet");
++        text.pack();
++        assert!(away());
++        let reading = text.read();
++        ScriptText::rest();
++        assert!(!away() && reading.starts_with("function"), "somebody reads it");
++        drop(reading);
++        ScriptText::rest();
++        assert!(away());
++        assert!(text.read().ends_with("}\n"));
++    }
++
+     #[test]
+     fn a_text_goes_and_comes_back_where_it_was() {
+         let line = "function f(a, b) { return a + b } // \u{1F600}\n";
+diff --git a/js/crates/j8platform/src/held.rs b/js/crates/j8platform/src/held.rs
+index 8c09edb..cceefc3 100644
+--- a/js/crates/j8platform/src/held.rs
++++ b/js/crates/j8platform/src/held.rs
+@@ -39,6 +39,11 @@ struct Search<'a> {
+ }
+ 
+ impl Held {
++    /// Gives back what the allocator keeps for this thread.
++    pub fn give_back() {
++        sanderling_memory::collect();
++    }
++
+     /// All the words; none if this program or system does not let them be found. `is_heap` says whether the memory at an address is the collector's own.
+     #[inline(never)]
+     pub fn words(is_heap: &dyn Fn(usize) -> bool) -> Option<Words> {
+diff --git a/js/servo/mozjs/src/engine/builtin.rs b/js/servo/mozjs/src/engine/builtin.rs
+index a7de87c..c1b2797 100644
+--- a/js/servo/mozjs/src/engine/builtin.rs
++++ b/js/servo/mozjs/src/engine/builtin.rs
+@@ -265,7 +265,9 @@ pub(crate) unsafe fn ExecuteRegExpNoStatics(
+     let which = if test { Builtin::RegExpTest } else { Builtin::RegExpExec };
+     let regexp = to_object(*reobj.ptr).into();
+     let Some(v) = cx.call_builtin(which, regexp, &[text]) else { return false };
+-    *rval.ptr = from_value(v);
++    // navegador-win7: sem achar, é nulo também no teste. O `false` daqui passava por achado, e `pattern` aceitava tudo.
++    let found = from_value(v);
++    *rval.ptr = if test && found.is_boolean() && !found.to_boolean() { crate::sys::jsval::NullValue() } else { found };
+     let last = cx.scope().get_named(to_object(*reobj.ptr).into(), "lastIndex");
+     let Some(last) = cx.checked(last) else { return false };
+     *indexp = last.as_number().unwrap_or(0.0) as usize;
+diff --git a/js/servo/mozjs/src/engine/gc.rs b/js/servo/mozjs/src/engine/gc.rs
+index 2fc730f..efe7156 100644
+--- a/js/servo/mozjs/src/engine/gc.rs
++++ b/js/servo/mozjs/src/engine/gc.rs
+@@ -231,12 +231,15 @@ impl Cx {
+         self.collecting.set(true);
+         self.scripts.forget();
+         j8::compiler::forget_late_trees();
++        f::ScriptText::rest();
+         for realm in all_realms() {
+             // A realm is known for as long as it is there.
+             unsafe { &*realm }.context().get().forget_regexps(a.mc);
+         }
+         let done = unsafe { &*self.executor }.collect_for_host(a);
+         self.collecting.set(false);
++        // The host does so for this thread. Those that helped have nothing to do until the next collection.
++        a.mc.gc_scope().on_helpers(j8::platform::Held::give_back);
+         done
+     }
+ 
+diff --git a/js/vendor/paragc/src/heap.rs b/js/vendor/paragc/src/heap.rs
+index 0c0c917..3afd30f 100644
+--- a/js/vendor/paragc/src/heap.rs
++++ b/js/vendor/paragc/src/heap.rs
+@@ -45,7 +45,7 @@ use crate::layout::State;
+ #[cfg(crossheap)]
+ use crate::layout::{ATTACH_CAP, ATTACH_OFF, Attachment, BlockState, Entry, Kind, MAP_CAP, PAGE, PHEADER, PHeader, Segment, Super, TYPE_CAP, TypeEntry, WindowLayout};
+ use crate::layout::{
+-    BLOCK, Block, EVACUATE_LIVE, EVACUATE_LIVE_SHRINKING, EVACUATE_MAX, EVACUATE_MIN, FRAG_DEN, FRAG_NUM, GRANULE, GROWTH, GROWTH_EXTERNAL, GROWTH_LIVE, HEADER, Header, LARGE, LINE, MAX_EPOCH, MAX_OBJECT, MIN_SPARE_BLOCKS, MIN_TRIGGER, ORDER_LIVE, OVERFLOW_TRIES, Pages, WARM_CYCLES, YOUNG_COPY_DEN, YOUNG_COPY_NUM, YOUNG_PER_FULL, YOUNG_PER_FULL_RC,
++    BLOCK, Block, EVACUATE_LIVE, EVACUATE_LIVE_SHRINKING, EVACUATE_MAX, EVACUATE_MIN, FRAG_DEN, FRAG_NUM, GRANULE, GROWTH, GROWTH_EXTERNAL, GROWTH_LIVE, HEADER, Header, LARGE, LINE, MAX_EPOCH, MAX_OBJECT, MIN_SPARE_BLOCKS, MIN_TRIGGER, ORDER_LIVE, OVERFLOW_TRIES, Pages, SLOW_ROUND, WARM_CYCLES, YOUNG_COPY_DEN, YOUNG_COPY_NUM, YOUNG_PER_FULL, YOUNG_PER_FULL_RC,
+ };
+ use crate::mark::Marking;
+ #[cfg(crossheap)]
+@@ -154,6 +154,8 @@ pub struct Heap<'heap> {
+     collect_armed: AtomicBool,
+     /// Called on the allocating thread when a collection becomes due, or on [`Heap::request_collect`] ([`Heap::on_collect_needed`])
+     on_collect: Option<LimitHook<'heap>>,
++    /// When the last full collection ended
++    ended: std::time::Instant,
+     /// Blocks taken in each of the last [`WARM_CYCLES`] rounds (caps the warm pool of [`Pages`])
+     recent: [usize; WARM_CYCLES],
+     /// Live bytes before the last collection, and when everything was last put in order: see [`Heap::order_due`]
+@@ -511,6 +513,7 @@ impl<'heap> Heap<'heap> {
+             least_threshold: AtomicUsize::new(0),
+             collect_armed: AtomicBool::new(true),
+             on_collect: None,
++            ended: std::time::Instant::now(),
+             recent: [0; WARM_CYCLES],
+             settled: 0,
+             ordered: 0,
+@@ -1537,9 +1540,11 @@ impl<'heap> Heap<'heap> {
+         let large = self.large.take();
+         // Spare empty blocks: the next round probably takes about as many blocks as the last one did; the rest go back to the system.
+         // Keeping too few means opening new blocks every round (zeroing + page faults), e.g. a load with many temporaries is nearly all empty every round
++        // After a round that took long enough, taking them again costs a hundredth of its time, and they would lie there unused for most of the next one.
+         let shrinking = *self.shrinking.get_mut();
+-        let spare = if shrinking { 0 } else { (*self.allocated.get_mut() / BLOCK).max(MIN_SPARE_BLOCKS) };
+-        self.warm_for_next_cycle(shrinking);
++        let slow = core::mem::replace(&mut self.ended, std::time::Instant::now()).elapsed() > SLOW_ROUND;
++        let spare = if shrinking { 0 } else if slow { MIN_SPARE_BLOCKS } else { (*self.allocated.get_mut() / BLOCK).max(MIN_SPARE_BLOCKS) };
++        self.warm_for_next_cycle(shrinking || slow);
+         self.sweeper.start(epoch, blocks, large, spare, shrinking);
+         self.evacuated = evacuated;
+         self.epoch = epoch;
+@@ -2004,6 +2009,13 @@ impl<'heap> Scope<'heap, '_> {
+         self.heap().external()
+     }
+ 
++    /// Has the threads that help to collect do `f`, as to give back what an allocator keeps for each thread.
++    pub fn on_helpers(&self, f: impl Fn() + Sync) {
++        if let Some(pool) = self.heap().pool.get() {
++            pool.on_each(f);
++        }
++    }
++
+     /// [`Heap::collect_threshold`] from inside a scope.
+     pub fn collect_threshold(&self) -> usize {
+         self.heap().collect_threshold()
+diff --git a/js/vendor/paragc/src/layout.rs b/js/vendor/paragc/src/layout.rs
+index 454aa39..ed986f3 100644
+--- a/js/vendor/paragc/src/layout.rs
++++ b/js/vendor/paragc/src/layout.rs
+@@ -93,6 +93,8 @@ pub const FRAG_NUM: usize = 3;
+ pub const FRAG_DEN: usize = 2;
+ /// Empty blocks always kept for reuse after a collection
+ pub const MIN_SPARE_BLOCKS: usize = 4;
++/// After so long a round no more than these are kept for the next
++pub const SLOW_ROUND: core::time::Duration = core::time::Duration::from_secs(2);
+ /// When the last young collection kept more than NUM / DEN of what it took, this one does not move young survivors (they are promoted in place)
+ pub const YOUNG_COPY_NUM: usize = 3;
+ pub const YOUNG_COPY_DEN: usize = 5;
+diff --git a/js/vendor/paragc/src/sync.rs b/js/vendor/paragc/src/sync.rs
+index b0c4e54..114196b 100644
+--- a/js/vendor/paragc/src/sync.rs
++++ b/js/vendor/paragc/src/sync.rs
+@@ -147,6 +147,13 @@ impl Pool {
+         self.threads
+     }
+ 
++    /// Does `f` on each thread there is, the caller's too. Nothing where none was started.
++    pub fn on_each(&self, f: impl Fn() + Sync) {
++        if self.workers.get().is_some() {
++            self.run(self.threads, |_| f());
++        }
++    }
++
+     /// How many threads this much work (blocks + large objects) deserves: fewer when there is little.
+     pub fn sized(&self, units: usize) -> usize {
+         (units / UNITS_PER_WORKER).clamp(1, self.threads())
