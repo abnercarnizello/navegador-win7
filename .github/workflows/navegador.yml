@@ -53,6 +53,7 @@ jobs:
       - name: Base, mudanças e português
         shell: bash
         run: |
+          git config --global core.autocrlf false # a tradução confere linha a linha
           bash servo/altera.sh
           python servo/navegador/traduz.py servo/motor/base/src
           cd servo/motor/base && rustup toolchain install && python packaging/rust_only.py
