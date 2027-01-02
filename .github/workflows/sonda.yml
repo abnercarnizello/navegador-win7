@@ -24,9 +24,6 @@ jobs:
           /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa | tail -1
           cp /c/msys64/ucrt64/bin/*.dll navegador/
           echo GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
-      - shell: bash
-        run: |
-          python -u .github/sonda/sonda.py navegador/navegador.exe 20 https://login.live.com/ -- anima.js 2>&1 | cut -c1-9000 | sed 's/^/SONDA /'
       - if: ${{ !cancelled() }}
         shell: bash
         run: |

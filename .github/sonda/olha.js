@@ -1,6 +1,6 @@
 // Guarda o que dá errado numa página, para sonda.py ler depois.
 (() => {
-  const r = window.__sonda = JSON.parse(sessionStorage.__sonda ?? "[]"), n = (t, e) => { if (r.length < 80) r.push(t + ": " + String(e?.stack || e?.message || e?.name || e).slice(0, 500)); try { sessionStorage.__sonda = JSON.stringify(r); } catch {} };
+  const r = window.__sonda = [], n = (t, e) => { if (r.length < 80) r.push(t + ": " + String(e?.stack || e?.message || e?.name || e).slice(0, 500)); try { window.name = "SONDA" + JSON.stringify(r); } catch {} };
   addEventListener("error", (e) => n(e.target === window ? "erro" : "não carregou", e.error || e.message || e.target?.src || e.target?.href), true);
   addEventListener("unhandledrejection", (e) => n("promessa", e.reason));
   for (const c of ["error", "warn"]) { const v = console[c]; console[c] = function (...a) { n("console." + c, a.map((x) => x?.stack || (typeof x === "object" ? JSON.stringify(x)?.slice(0, 200) : x)).join(" ")); return v.apply(this, a); }; }
