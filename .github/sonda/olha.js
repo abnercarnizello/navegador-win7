@@ -8,7 +8,6 @@
   const S = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/log_?out|reason|error|fail/i.test(k)) n(`guarda ${k}=${String(v).slice(0, 200)}`, new Error()); return S.call(this, k, v); };
   for (const c of ["log", "info"]) { const v = console[c]; console[c] = function (...a) { n("console." + c, a.join(" ").slice(0, 200)); return v.apply(this, a); }; }
   const T = IDBDatabase.prototype.transaction; IDBDatabase.prototype.transaction = function (...a) { const t = T.apply(this, a); t.addEventListener("abort", () => n(`transação abortada em ${this.name} ${a[0]}`, t.error)); return t; };
-  for (const m of ["reload", "replace", "assign"]) try { const v = location[m]; n("dá para vigiar " + m, typeof v); } catch {}
   const W = Worker; window.Worker = class extends W { constructor(u, o) { super(u, o); n("worker", u); this.addEventListener("error", (e) => n("erro no worker", `${e.message} ${e.filename}:${e.lineno}`)); } };
   for (const [C, ms] of [[IDBTransaction, ["objectStore", "commit"]], [IDBFactory, ["open", "deleteDatabase"]], [IDBDatabase, ["transaction", "createObjectStore", "deleteObjectStore"]], [IDBObjectStore, ["put", "add", "get", "getAll", "delete", "clear", "openCursor", "createIndex", "deleteIndex", "index", "count", "getAllKeys", "openKeyCursor", "getKey"]], [IDBIndex, ["get", "getAll", "openCursor", "getKey", "count", "getAllKeys", "openKeyCursor"]]])
     for (const m of ms) { const v = C.prototype[m]; if (!v) { n("falta", C.name + "." + m); continue; }
