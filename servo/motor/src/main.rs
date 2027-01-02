@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use euclid::Scale;
@@ -39,7 +40,7 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, Window, WindowId};
 
 const LINHA: f64 = 38.0; // pontos por passo da roda, como no servoshell
-const PAGINA_JS: &str = include_str!("pagina.js");
+const PAGINA_JS: &str = concat!(include_str!("pagina.js"), include_str!("flash.js"));
 /// Separa HTML de texto no que o pagina.js manda para a área de transferência.
 const MARCA: &str = "\u{1}html\u{1}";
 /// Recados do pagina.js ao motor, por prompt(), que é síncrono: ler o guardado, guardar, baixar.
@@ -107,10 +108,12 @@ const FOLGA: Duration = Duration::from_secs(3);
 /// Quanto a página de onde se saiu ainda fica inteira, para Voltar ser na hora. Com algo digitado, dez vezes isso.
 const GUARDA_PAGINA: Duration = Duration::from_secs(30);
 
-/// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar. Sem os endereços das páginas.
-fn relatar_memoria(servo: &Servo) -> Option<Instant> {
+/// Para medir: com MOTOR_MEMORIA=<arquivo>, grava nele, a cada 30 s, o que cada parte do Servo diz ocupar e, desde o
+/// começo, o total de cada processo. Sem os endereços das páginas.
+fn relatar_memoria(servo: &Servo, coberta: bool) -> Option<Instant> {
     let arquivo = std::env::var_os("MOTOR_MEMORIA")?;
     thread_local!(static QUANDO: Cell<Option<Instant>> = const { Cell::new(None) });
+    static TOTAIS: Mutex<String> = Mutex::new(String::new());
     let (agora, depois) = (Instant::now(), Instant::now() + Duration::from_secs(30));
     let quando = QUANDO.get().unwrap_or(depois);
     QUANDO.set(Some(if quando <= agora { depois } else { quando }));
@@ -120,9 +123,12 @@ fn relatar_memoria(servo: &Servo) -> Option<Instant> {
         let mut t = String::new();
         for p in r.into_iter().flat_map(|r| r.results) {
             t += &format!("## processo {} principal={}\n", p.pid, p.is_main_process);
+            if let Some((ram, privada, cpu)) = sistema::uso(p.pid as u32) {
+                TOTAIS.lock().unwrap().push_str(&format!("processo {}: na RAM {ram} MB, reservada {privada} MB, processador {cpu:.1} s, coberta {coberta}\n", p.pid));
+            }
             p.reports.iter().for_each(|x| t += &format!("{}\t{:?}\t{}\n", x.size / 1024, x.kind, x.path.iter().map(|p| sem(p)).collect::<Vec<_>>().join("/")));
         }
-        let _ = std::fs::write(&arquivo, t);
+        let _ = std::fs::write(&arquivo, format!("motor {}\n{}{t}", env!("CARGO_PKG_VERSION"), TOTAIS.lock().unwrap()));
     }) {
         servo.create_memory_report(r);
     }
@@ -364,7 +370,7 @@ impl App {
         let mut protocolos = servo::protocol_handler::ProtocolRegistry::default();
         let pasta = std::env::current_exe().unwrap_or_default().with_file_name("flash");
         if pasta.join("ruffle.js").exists() {
-            let _ = protocolos.register("flash", flash::Flash(pasta));
+            let _ = protocolos.register("flash", flash::Flash { pasta, sites: None });
         }
         let servo = ServoBuilder::default()
             .opts(opts)
@@ -680,7 +686,7 @@ impl ApplicationHandler<Pedido> for App {
     fn about_to_wait(&mut self, laco: &ActiveEventLoop) {
         let faxina = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter_map(|j| Some(j.faxina.get()?.0)).min());
         let olhar = self.estado.as_ref().and_then(|e| e.janelas.borrow().values().filter(|j| j.coberta.get()).filter_map(|j| j.olhar.get()).min());
-        let medida = self.estado.as_ref().and_then(|e| relatar_memoria(&e.servo));
+        let medida = self.estado.as_ref().and_then(|e| relatar_memoria(&e.servo, e.janelas.borrow().values().all(|j| j.coberta.get() || j.minimizada.get())));
         let proxima = faxina.into_iter().chain(self.imprimir()).chain(medida).chain(olhar).min();
         laco.set_control_flow(proxima.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

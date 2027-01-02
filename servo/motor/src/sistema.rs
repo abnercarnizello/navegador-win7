@@ -42,7 +42,9 @@ mod win {
     use windows_sys::Win32::System::DataExchange::*;
     use windows_sys::Win32::System::Memory::*;
     use windows_sys::Win32::System::Pipes::*;
+    use windows_sys::Win32::System::ProcessStatus::*;
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     use windows_sys::Win32::UI::Shell::{ShellExecuteW, FOLDERID_Downloads, SHGetKnownFolderPath};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -59,6 +61,25 @@ mod win {
         match j.window_handle().map(|h| h.as_raw()) {
             Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as HWND,
             _ => null_mut(),
+        }
+    }
+
+    /// Do processo: o que é só dele na RAM (a coluna do Gerenciador de Tarefas) e o que o Windows reservou, em MB, e os segundos de processador.
+    pub fn uso(pid: u32) -> Option<(usize, usize, f64)> {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let mut m: PROCESS_MEMORY_COUNTERS_EX2 = std::mem::zeroed();
+            let mut t: [FILETIME; 4] = std::mem::zeroed();
+            let [a, b, c, d] = &mut t;
+            // A coluna do Gerenciador de Tarefas só existe nos Windows 10 mais novos; nos outros sai zero.
+            let ok = [size_of_val(&m), size_of::<PROCESS_MEMORY_COUNTERS_EX>()].iter().any(|&n| K32GetProcessMemoryInfo(h, (&raw mut m).cast(), n as u32) != 0)
+                && GetProcessTimes(h, a, b, c, d) != 0;
+            CloseHandle(h);
+            let s = |t: &FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 1e7;
+            ok.then(|| (m.PrivateWorkingSetSize >> 20, m.PrivateUsage >> 20, s(&t[2]) + s(&t[3])))
         }
     }
 
@@ -293,6 +314,13 @@ mod outro {
 
     pub fn coberta(_: &Window) -> bool {
         false
+    }
+    pub fn uso(pid: u32) -> Option<(usize, usize, f64)> {
+        let m = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
+        let kb = |n: &str| m.lines().find(|l| l.starts_with(n))?.split_whitespace().nth(1)?.parse::<usize>().ok();
+        let t = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let t: Vec<f64> = t.rsplit(')').next()?.split_whitespace().skip(11).take(2).filter_map(|x| x.parse().ok()).collect();
+        Some((kb("Rss:")? >> 10, kb("Private_Dirty:")? >> 10, t.iter().sum::<f64>() / 100.))
     }
     pub fn atributos() -> WindowAttributes {
         Window::default_attributes().with_title("Navegador").with_visible(false)

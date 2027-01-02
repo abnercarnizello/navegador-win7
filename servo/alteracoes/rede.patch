@@ -33,6 +33,89 @@ index e1433df..1d73989 100644
              self.read_buf.clear();
          } else {
              self.read_buf.drain(0..size);
+diff --git a/engine/servo-net-traits/lib.rs b/engine/servo-net-traits/lib.rs
+index 383cfe0..8bcf01c 100644
+--- a/engine/servo-net-traits/lib.rs
++++ b/engine/servo-net-traits/lib.rs
+@@ -1505,17 +1505,17 @@ impl NetworkError {
+ fn explain_certificate(error: &str) -> &'static str {
+     let has = |name| error.contains(name);
+     if has("NotValidForName") {
+-        "Its certificate is for another site."
++        "O certificado é de outro site."
+     } else if has("NotValidYet") {
+-        "Its certificate is not valid yet. The clock of this computer may be wrong."
++        "O certificado ainda não vale. O relógio deste computador pode estar errado."
+     } else if has("Expired") {
+-        "Its certificate has expired, or the clock of this computer is wrong."
++        "O certificado venceu, ou o relógio deste computador está errado."
+     } else if has("Revoked") {
+-        "Its certificate has been withdrawn."
++        "O certificado foi cancelado."
+     } else if has("UnknownIssuer") || has("CaUsedAsEndEntity") {
+-        "Its certificate is not from anybody that this computer trusts."
++        "O certificado é de alguém em quem este computador não confia."
+     } else {
+-        "Its certificate is not valid."
++        "O certificado não é válido."
+     }
+ }
+ 
+@@ -1523,17 +1523,17 @@ fn explain_certificate(error: &str) -> &'static str {
+ fn explain_connection(error: &str) -> Option<&'static str> {
+     let has = |name| error.contains(name);
+     Some(if has("dns error") {
+-        "There is no site with this name, or this computer is not connected to the internet."
++        "Não há site com este nome, ou este computador está sem internet."
+     } else if has("ConnectionRefused") {
+-        "The server does not accept connections."
++        "O servidor não aceita conexões."
+     } else if has("TimedOut") || has("Elapsed") {
+-        "The server did not answer in time."
++        "O servidor demorou demais para responder."
+     } else if has("ConnectionReset") || has("ConnectionAborted") || has("UnexpectedEof") {
+-        "The server ended the connection."
++        "O servidor encerrou a conexão."
+     } else if has("NetworkUnreachable") || has("HostUnreachable") {
+-        "The server cannot be reached from here. This computer may not be connected."
++        "Não dá para chegar ao servidor daqui. Este computador pode estar sem rede."
+     } else if has("AlertReceived") || has("PeerIncompatible") || has("InvalidMessage") {
+-        "The server does not offer a secure connection that this browser can use."
++        "O servidor não oferece uma conexão segura que este navegador aceite."
+     } else {
+         return None;
+     })
+diff --git a/engine/servo-net-traits/sites.rs b/engine/servo-net-traits/sites.rs
+index 30a1006..388d2c9 100644
+--- a/engine/servo-net-traits/sites.rs
++++ b/engine/servo-net-traits/sites.rs
+@@ -35,6 +35,16 @@ impl Sites {
+     }
+ }
+ 
++/// navegador-win7: o nome sob o qual um site guarda coisas dentro de outro. `.invalid` não existe, então ninguém de verdade o tem.
++pub fn join(inner: &str, top: &str) -> String {
++    format!("{inner}._em_.{}.invalid", top.replace(['[', ']'], "").replace(':', "-"))
++}
++
++/// O contrário de [`join`]: o site de dentro e o de fora, com o qual o guardado vai embora.
++pub fn split(host: &str) -> Option<(&str, &str)> {
++    host.strip_suffix(".invalid")?.split_once("._em_.")
++}
++
+ /// The name of the site that an origin belongs to: `example.com` for `https://www.example.com`, or
+ /// an address such as `127.0.0.1`. None if it is not part of the web.
+ pub fn site_of(origin: &str) -> Option<String> {
+@@ -42,6 +52,9 @@ pub fn site_of(origin: &str) -> Option<String> {
+     if !matches!(url.scheme(), "http" | "https") {
+         return None;
+     }
++    if let Some((_, top)) = url.host_str().and_then(split) {
++        return Some(top.to_owned());
++    }
+     registered_domain_name(&url).map(|name| name.to_string())
+ }
+ 
 diff --git a/engine/servo-net/Cargo.toml b/engine/servo-net/Cargo.toml
 index eb58a8a..01c030e 100644
 --- a/engine/servo-net/Cargo.toml
@@ -61,10 +144,30 @@ index 2ba5b24..f57f2aa 100644
          .enable_time()
          .build()
 diff --git a/engine/servo-net/connector.rs b/engine/servo-net/connector.rs
-index 1fc15e9..dc96b35 100644
+index 1fc15e9..41e2419 100644
 --- a/engine/servo-net/connector.rs
 +++ b/engine/servo-net/connector.rs
-@@ -809,6 +809,7 @@ fn create_http_client_with_connector(connector: EarlyConnector) -> ServoClient {
+@@ -768,6 +768,7 @@ impl Clients {
+ 
+ /// The clients for everything but private pages. Changed for Sanderling: `preconnect` works with them.
+ pub(crate) fn create_public_http_client(tls_config: TlsConfig) -> Arc<Clients> {
++    crate::privacy::use_tls(&tls_config);
+     let clients = Arc::new(Clients::new(tls_config));
+     crate::preconnect::make_public(&clients);
+     clients
+@@ -777,6 +778,11 @@ pub fn create_http_client(tls_config: TlsConfig) -> Arc<Clients> {
+     Arc::new(Clients::new(tls_config))
+ }
+ 
++/// navegador-win7: para perguntar os nomes dos sites, que nunca passa por um proxy.
++pub(crate) fn direct_client(tls_config: &TlsConfig) -> ServoClient {
++    create_client(tls_config, proxy::direct()).0
++}
++
+ fn create_client(tls_config: &TlsConfig, routes: Routes) -> (ServoClient, EarlyConnector) {
+     let connector = hyper_rustls::HttpsConnectorBuilder::new()
+         .with_tls_config(tls_config.clone())
+@@ -809,6 +815,7 @@ fn create_http_client_with_connector(connector: EarlyConnector) -> ServoClient {
          // limit controls the maximum idle connections per host, which we still don't want to grow
          // without bound.
          .pool_max_idle_per_host(6)
@@ -72,6 +175,535 @@ index 1fc15e9..dc96b35 100644
          .build(connector)
  }
  
+diff --git a/engine/servo-net/cookie.rs b/engine/servo-net/cookie.rs
+index 89fe51c..70f8386 100644
+--- a/engine/servo-net/cookie.rs
++++ b/engine/servo-net/cookie.rs
+@@ -324,7 +324,12 @@ impl ServoCookie {
+         if !context.may_set_all && self.cookie.same_site() != Some(SameSite::None) {
+             return None;
+         }
+-        if self.cookie.partitioned().unwrap_or(false) {
++        // navegador-win7: o de outro site fica separado, peça ou não.
++        let separate = crate::privacy::separate(context);
++        if separate == Some(None) {
++            return None;
++        }
++        if separate.is_some() || self.cookie.partitioned().unwrap_or(false) {
+             self.partition.clone_from(&context.partition);
+         }
+         Some(self)
+@@ -335,7 +340,9 @@ impl ServoCookie {
+         /// Sign-ins that come back with a form have this long.
+         const NEW: std::time::Duration = std::time::Duration::from_secs(120);
+ 
+-        if self.partition.is_some() && self.partition != context.partition {
++        if (self.partition.is_some() || crate::privacy::separate(context).is_some()) &&
++            (self.partition.is_none() || self.partition != context.partition)
++        {
+             return false;
+         }
+         match self.cookie.same_site() {
+diff --git a/engine/servo-net/download.rs b/engine/servo-net/download.rs
+index 978c331..dbfa230 100644
+--- a/engine/servo-net/download.rs
++++ b/engine/servo-net/download.rs
+@@ -206,10 +206,10 @@ pub(crate) async fn run(
+             },
+             Some(Data::Done) => {
+                 let is_complete = length.is_none_or(|length| length == received);
+-                break Some(is_complete.then_some(()).ok_or("The connection broke off"));
++                break Some(is_complete.then_some(()).ok_or("A conexão caiu"));
+             },
+             Some(Data::Error(_)) | Some(Data::Cancelled) | None => {
+-                break Some(Err("The connection broke off"));
++                break Some(Err("A conexão caiu"));
+             },
+         }
+     };
+diff --git a/engine/servo-net/fetch/methods.rs b/engine/servo-net/fetch/methods.rs
+index 7b56222..36fc69c 100644
+--- a/engine/servo-net/fetch/methods.rs
++++ b/engine/servo-net/fetch/methods.rs
+@@ -5,6 +5,7 @@
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::mem;
++use std::time::Duration;
+ 
+ use bytes::Bytes;
+ use content_security_policy as csp;
+@@ -685,6 +686,12 @@ pub async fn main_fetch(
+         }
+     };
+ 
++    // navegador-win7: com criptografia primeiro. Se não der, `plain` é por onde se volta.
++    let plain = crate::privacy::tries_https(request, |host| context.state.hsts_list.read().is_host_secure(host)).then(|| request.current_url());
++    if plain.is_some() {
++        let _ = request.current_url_mut().as_mut_url().set_scheme("https");
++    }
++
+     // Step 5. Upgrade request to a potentially trustworthy URL, if appropriate.
+     // Step 6. Upgrade a mixed content request to a potentially trustworthy URL, if appropriate.
+     if should_upgrade_request_to_potentially_trustworthy(request, context) ||
+@@ -757,6 +764,8 @@ pub async fn main_fetch(
+             .get_referrer_policy();
+     }
+ 
++    crate::privacy::cap_referrer(request);
++
+     // Step 9, If request’s referrer is not "no-referrer", then set request’s referrer to the result
+     // of invoking determine request’s referrer.
+     let referrer_url = match mem::replace(&mut request.referrer, Referrer::NoReferrer) {
+@@ -920,7 +929,28 @@ pub async fn main_fetch(
+                 request.response_tainting = ResponseTainting::Basic;
+ 
+                 // Substep 2. Return the result of running scheme fetch given fetchParams.
+-                scheme_fetch(fetch_params, target, done_chan, context).await
++                if let Some(plain) = plain {
++                    const LONGEST: Duration = Duration::from_secs(6);
++                    let tried = tokio::time::timeout(
++                        LONGEST,
++                        scheme_fetch(fetch_params, target, done_chan, context),
++                    );
++                    match tried.await {
++                        Ok(response)
++                            if !response.is_network_error() ||
++                                context.cancellation_listener.cancelled() =>
++                        {
++                            response
++                        },
++                        _ => {
++                            crate::privacy::note_only_plain(&plain);
++                            *fetch_params.request.current_url_mut() = plain;
++                            scheme_fetch(fetch_params, target, done_chan, context).await
++                        },
++                    }
++                } else {
++                    scheme_fetch(fetch_params, target, done_chan, context).await
++                }
+             } else if request.mode == RequestMode::SameOrigin {
+                 Response::network_error(NetworkError::CrossOriginResponse)
+             } else if request.mode == RequestMode::NoCors {
+diff --git a/engine/servo-net/http_cache.rs b/engine/servo-net/http_cache.rs
+index 8be74c9..903445e 100644
+--- a/engine/servo-net/http_cache.rs
++++ b/engine/servo-net/http_cache.rs
+@@ -119,11 +119,15 @@ pub struct CacheKey {
+     /// cookies (`Cross-Origin-Embedder-Policy: credentialless`). They must not get what the server
+     /// has made for the user.
+     is_credentialless: bool,
++    /// navegador-win7: o site da aba, se quem responde é outro. Quanto um arquivo demora diria por onde já se andou.
++    top: Option<String>,
+ }
+ 
+ /// Added for Sanderling: what the key of an entry for credentialless pages starts with in the file.
+ /// No address can have a space in its scheme.
+ const CREDENTIALLESS: &str = "credentialless ";
++/// navegador-win7: o mesmo para o site da aba.
++const INSIDE: &str = "inside ";
+ 
+ impl CacheKey {
+     /// Create a cache-key from a request.
+@@ -131,21 +135,31 @@ impl CacheKey {
+         CacheKey {
+             url: request.current_url(),
+             is_credentialless: request.embedder_policy_forbids_credentials(),
++            top: crate::privacy::place_in_cache(request),
+         }
+     }
+ 
+     /// Added for Sanderling: the key in the file.
+     pub(crate) fn to_text(&self) -> Cow<'_, str> {
+-        match self.is_credentialless {
+-            true => format!("{CREDENTIALLESS}{}", self.url).into(),
+-            false => self.url.as_str().into(),
++        match (self.is_credentialless, &self.top) {
++            (false, None) => self.url.as_str().into(),
++            (is_credentialless, top) => {
++                let top = top.as_ref().map(|top| format!("{INSIDE}{top} ")).unwrap_or_default();
++                let start = if is_credentialless { CREDENTIALLESS } else { "" };
++                format!("{top}{start}{}", self.url).into()
++            },
+         }
+     }
+ 
+     /// Added for Sanderling: the opposite of [`Self::to_text`].
+     pub(crate) fn from_text(text: &str) -> Option<CacheKey> {
++        let (top, text) = match text.strip_prefix(INSIDE).and_then(|text| text.split_once(' ')) {
++            Some((top, text)) => (Some(top.to_owned()), text),
++            None => (None, text),
++        };
+         let url = text.strip_prefix(CREDENTIALLESS);
+         Some(CacheKey {
++            top,
+             is_credentialless: url.is_some(),
+             url: ServoUrl::parse(url.unwrap_or(text)).ok()?,
+         })
+@@ -160,6 +174,7 @@ impl CacheKey {
+         CacheKey {
+             url,
+             is_credentialless: false,
++            top: None,
+         }
+     }
+ }
+diff --git a/engine/servo-net/http_loader.rs b/engine/servo-net/http_loader.rs
+index 2a631ef..324a9ea 100644
+--- a/engine/servo-net/http_loader.rs
++++ b/engine/servo-net/http_loader.rs
+@@ -3466,6 +3466,10 @@ fn append_the_fetch_metadata_headers(r: &mut Request) {
+         return;
+     }
+ 
++    if crate::privacy::asks_not_to_sell() {
++        r.headers.insert("Sec-GPC", HeaderValue::from_static("1"));
++    }
++
+     // Step 2. Set the Sec-Fetch-Dest header for r.
+     set_the_sec_fetch_dest_header(r);
+ 
+diff --git a/engine/servo-net/lib.rs b/engine/servo-net/lib.rs
+index 0601519..0f2b9af 100644
+--- a/engine/servo-net/lib.rs
++++ b/engine/servo-net/lib.rs
+@@ -27,6 +27,7 @@ mod outside_links;
+ mod page_order;
+ pub mod preconnect;
+ pub mod protocols;
++pub mod privacy;
+ pub mod proxy;
+ pub mod request_filter;
+ pub mod request_interceptor;
+diff --git a/engine/servo-net/privacy.rs b/engine/servo-net/privacy.rs
+new file mode 100644
+index 0000000..db7ce8d
+--- /dev/null
++++ b/engine/servo-net/privacy.rs
+@@ -0,0 +1,266 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! navegador-win7: o que protege de rastreamento dentro da rede. Quem embute o motor liga com [`set`]; sem isso, nada muda.
++
++use std::collections::{HashMap, HashSet};
++use std::io;
++use std::net::{IpAddr, SocketAddr};
++use std::sync::{LazyLock, OnceLock, PoisonError, RwLock};
++use std::time::{Duration, Instant};
++
++use http_body_util::{BodyExt, Empty};
++use net_traits::cookie_context::{CookieContext, CookiePartition, SameSiteAccess};
++use net_traits::pub_domains::{is_same_site, reg_suffix};
++use net_traits::ReferrerPolicy;
++use net_traits::request::{Destination, Referrer, Request};
++use parking_lot::Mutex;
++use servo_url::{ImmutableOrigin, ServoUrl};
++use url::{Host, Url};
++
++use crate::connector::{ServoClient, TlsConfig, direct_client};
++
++/// Quem diz o endereço de um site.
++#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
++pub enum Names {
++    /// O DNS do sistema, aberto.
++    #[default]
++    System,
++    /// 1.1.1.1 por HTTPS; se não responder ou não conhecer o nome, o do sistema.
++    Encrypted,
++    /// Só 1.1.1.1. Sem ele, o site não abre.
++    OnlyEncrypted,
++}
++
++#[derive(Clone, Debug, Default)]
++pub struct Privacy {
++    /// Cookie de outro site dentro de uma página só vale ali.
++    pub separates_others: bool,
++    /// Tenta HTTPS antes de HTTP, tira da URL o que identifica quem clicou e pede que não vendam os dados.
++    pub protects_requests: bool,
++    pub names: Names,
++    /// Os sites onde a proteção está desligada, como `example.com`.
++    pub except: HashSet<String>,
++}
++
++static PRIVACY: LazyLock<RwLock<Privacy>> = LazyLock::new(Default::default);
++
++pub fn set(privacy: Privacy) {
++    *PRIVACY.write().unwrap_or_else(PoisonError::into_inner) = privacy;
++    DOWN.lock().take();
++    KNOWN.lock().clear();
++}
++
++fn read<T>(ask: impl FnOnce(&Privacy) -> T) -> T {
++    ask(&PRIVACY.read().unwrap_or_else(PoisonError::into_inner))
++}
++
++fn is_except(privacy: &Privacy, host: &str) -> bool {
++    privacy.except.contains(reg_suffix(host)) || privacy.except.contains(host)
++}
++
++/// A caixa separada em que ficam os cookies de quem pede, se ele for outro site que não o da aba.
++pub(crate) fn separate(context: &CookieContext) -> Option<Option<&CookiePartition>> {
++    let is_other = match &context.partition {
++        Some(partition) => partition.has_cross_site_ancestor,
++        None => context.access == SameSiteAccess::CrossSite,
++    };
++    let top = context.partition.as_ref().and_then(|it| it.top_level_site.split_once("://"));
++    (is_other && read(|it| it.separates_others && !top.is_some_and(|(_, site)| is_except(it, site))))
++        .then_some(context.partition.as_ref())
++}
++
++/// O site da aba, se o que se pede é de outro: nesse caso o cache não serve de uma aba para outra.
++pub(crate) fn place_in_cache(request: &Request) -> Option<String> {
++    let ImmutableOrigin::Tuple(_, top, _) = &request.client.as_ref()?.frame_place.as_ref()?.top else {
++        return None;
++    };
++    let (top, host) = (top.to_string(), request.current_url().host_str()?.to_owned());
++    let top = reg_suffix(&top);
++    (top != reg_suffix(&host) && read(|it| it.separates_others)).then(|| top.to_owned())
++}
++
++/// O que as redes de anúncio põem na URL para reconhecer quem clicou.
++const TRACKING: [&str; 38] = [
++    "__hsfp", "__hssc", "__hstc", "__s", "_hsenc", "_hsmi", "_kx", "_openstat", "at_recipient_id", "bbeml", "dclid",
++    "et_rid", "fb_action_ids", "fbclid", "gbraid", "gclid", "gclsrc", "hsctatracking", "igsh", "igshid", "irclickid",
++    "li_fat_id", "mc_eid", "mkt_tok", "ml_subscriber", "ml_subscriber_hash", "msclkid", "oly_anon_id", "oly_enc_id",
++    "rb_clickid", "s_cid", "ttclid", "twclid", "vero_conv", "vero_id", "wbraid", "wickedid", "yclid",
++];
++
++fn is_tracking(pair: &str) -> bool {
++    let name = pair.split('=').next().unwrap_or_default().to_ascii_lowercase();
++    TRACKING.contains(&&*name) || name.starts_with("utm_")
++}
++
++/// A mesma URL sem isso, se tinha algo. O resto fica letra por letra como estava.
++pub fn without_tracking(url: &Url) -> Option<Url> {
++    let query = url.query().filter(|_| matches!(url.scheme(), "http" | "https"))?;
++    if !read(|it| it.protects_requests && !url.host_str().is_some_and(|host| is_except(it, host))) ||
++        !query.split('&').any(is_tracking)
++    {
++        return None;
++    }
++    let left: Vec<_> = query.split('&').filter(|pair| !is_tracking(pair)).collect();
++    let mut url = url.clone();
++    url.set_query((!left.is_empty()).then(|| left.join("&")).as_deref());
++    Some(url)
++}
++
++/// De outro site, só se diz de qual se veio, não de que página, mesmo que a página mande dizer.
++pub(crate) fn cap_referrer(request: &mut Request) {
++    let (Referrer::Client(from) | Referrer::ReferrerUrl(from)) = &request.referrer else {
++        return;
++    };
++    if matches!(
++        request.referrer_policy,
++        ReferrerPolicy::UnsafeUrl | ReferrerPolicy::NoReferrerWhenDowngrade
++    ) && read(|it| it.protects_requests) &&
++        !is_same_site(&from.origin(), &request.current_url().origin())
++    {
++        request.referrer_policy = ReferrerPolicy::StrictOriginWhenCrossOrigin;
++    }
++}
++
++/// Se o pedido leva `Sec-GPC`, que na Califórnia e na Europa vale como recusa de venda dos dados.
++pub(crate) fn asks_not_to_sell() -> bool {
++    read(|it| it.protects_requests)
++}
++
++/// Os que só respondem sem criptografia, até o navegador fechar.
++static ONLY_PLAIN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
++
++/// Se vale tentar com criptografia a página que se quer abrir sem.
++pub(crate) fn tries_https(request: &Request, is_known_as_secure: impl FnOnce(&str) -> bool) -> bool {
++    let url = request.current_url();
++    let Some(Host::Domain(host)) = url.as_url().host() else {
++        return false;
++    };
++    // Só a página da aba. E quem já disse que só atende com criptografia não tem volta: o HSTS cuida dele.
++    request.is_navigation_request() &&
++        request.destination == Destination::Document &&
++        url.scheme() == "http" &&
++        url.port().is_none() &&
++        request.method == http::Method::GET &&
++        !is_inside(host) &&
++        // Um site que manda de volta para HTTP daria voltas.
++        !request.url_list.iter().any(|old| old.scheme() == "https" && old.host_str() == Some(host)) &&
++        read(|it| it.protects_requests && !is_except(it, host)) &&
++        !ONLY_PLAIN.lock().contains(host) &&
++        !is_known_as_secure(host)
++}
++
++pub(crate) fn note_only_plain(url: &ServoUrl) {
++    ONLY_PLAIN.lock().extend(url.host_str().map(str::to_owned));
++}
++
++/// Nomes que só a rede de dentro conhece. Não vão para o DNS de fora nem têm certificado que se possa conferir.
++pub fn is_inside(host: &str) -> bool {
++    /// O domínio a que este computador pertence.
++    static OWN: LazyLock<Option<String>> = LazyLock::new(|| {
++        let own = std::env::var("USERDNSDOMAIN").ok()?.to_ascii_lowercase();
++        own.contains('.').then_some(own)
++    });
++    if let Ok(address) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
++        return match address {
++            IpAddr::V4(address) => address.is_private() || address.is_loopback() || address.is_link_local(),
++            IpAddr::V6(address) => address.is_loopback() || address.is_unique_local() || address.is_unicast_link_local(),
++        };
++    }
++    let host = host.trim_end_matches('.').to_ascii_lowercase();
++    let end = host.rsplit('.').next().unwrap_or_default();
++    (!host.is_empty() && !host.contains('.')) ||
++        ["local", "localhost", "lan", "intra", "intranet", "internal", "corp", "home", "private", "test", "arpa"].contains(&end) ||
++        OWN.as_ref().is_some_and(|own| host == *own || host.ends_with(&format!(".{own}")))
++}
++
++const RESOLVER: &str = "https://1.1.1.1/dns-query";
++const LIMIT: Duration = Duration::from_secs(4);
++/// Sem resposta, quanto tempo se fica com o DNS do sistema sem perguntar de novo.
++const REST: Duration = Duration::from_secs(60);
++const MOST_KNOWN: usize = 1000;
++
++static DOWN: Mutex<Option<Instant>> = Mutex::new(None);
++static KNOWN: LazyLock<Mutex<HashMap<String, (Instant, Vec<IpAddr>)>>> = LazyLock::new(Default::default);
++static CLIENT: OnceLock<ServoClient> = OnceLock::new();
++
++pub(crate) fn use_tls(config: &TlsConfig) {
++    CLIENT.get_or_init(|| direct_client(config));
++}
++
++/// O que 1.1.1.1 diz deste nome, ou `None` para perguntar ao sistema.
++pub(crate) async fn look_up(host: &str) -> Option<io::Result<Vec<SocketAddr>>> {
++    // Como nos outros navegadores. O Windows não sabe deles.
++    if host.trim_end_matches('.').ends_with(".localhost") {
++        return Some(Ok(vec![([127, 0, 0, 1], 0).into()]));
++    }
++    let names = read(|it| it.names);
++    if names == Names::System || is_inside(host) || host.parse::<IpAddr>().is_ok() {
++        return None;
++    }
++    let is_only = names == Names::OnlyEncrypted;
++    if !is_only && DOWN.lock().is_some_and(|since| since.elapsed() < REST) {
++        return None;
++    }
++    let known = KNOWN.lock().get(host).filter(|(until, _)| *until > Instant::now()).map(|(_, all)| all.clone());
++    let all = match known {
++        Some(all) => Ok(all),
++        None => ask(host).await,
++    };
++    match all {
++        Ok(all) if !all.is_empty() => Some(Ok(all.into_iter().map(|address| (address, 0).into()).collect())),
++        Ok(_) if is_only => Some(Err(io::Error::other("1.1.1.1 não conhece este nome"))),
++        Ok(_) => None,
++        Err(error) if is_only => Some(Err(io::Error::other(format!("o DNS cifrado (1.1.1.1) não respondeu: {error}")))),
++        Err(_) => {
++            *DOWN.lock() = Some(Instant::now());
++            None
++        },
++    }
++}
++
++async fn ask(host: &str) -> Result<Vec<IpAddr>, String> {
++    let (four, six) = tokio::join!(ask_for(host, "A"), ask_for(host, "AAAA"));
++    // Os de quatro partes primeiro: sem IPv6 na rede, os outros só fariam esperar.
++    let (mut all, mut ttl) = four?;
++    if let Ok((more, other)) = six {
++        all.extend(more);
++        ttl = ttl.min(other);
++    }
++    let mut known = KNOWN.lock();
++    if known.len() >= MOST_KNOWN {
++        known.clear();
++    }
++    known.insert(host.to_owned(), (Instant::now() + Duration::from_secs(ttl.clamp(30, 3600)), all.clone()));
++    Ok(all)
++}
++
++async fn ask_for(host: &str, kind: &str) -> Result<(Vec<IpAddr>, u64), String> {
++    let client = CLIENT.get().ok_or("a rede ainda não começou")?;
++    let request = http::Request::get(format!("{RESOLVER}?name={host}&type={kind}"))
++        .header("Accept", "application/dns-json")
++        .body(Empty::new().map_err(|never| match never {}).boxed())
++        .map_err(|error| error.to_string())?;
++    let answer = async {
++        let answer = client.request(request).await.map_err(|error| error.to_string())?;
++        if !answer.status().is_success() {
++            return Err(answer.status().to_string());
++        }
++        Ok(answer.into_body().collect().await.map_err(|error| error.to_string())?.to_bytes())
++    };
++    let answer = tokio::time::timeout(LIMIT, answer).await.map_err(|_| "demorou demais")??;
++    addresses(&answer)
++}
++
++pub fn addresses(answer: &[u8]) -> Result<(Vec<IpAddr>, u64), String> {
++    let answer: serde_json::Value = serde_json::from_slice(answer).map_err(|error| error.to_string())?;
++    // 0 é que o nome existe, 3 que não. O resto é um defeito de lá.
++    if !matches!(answer["Status"].as_u64(), Some(0 | 3)) {
++        return Err(format!("Status {}", answer["Status"]));
++    }
++    let all = answer["Answer"].as_array().map(Vec::as_slice).unwrap_or_default();
++    let found = all.iter().filter_map(|it| it["data"].as_str()?.parse().ok()).collect();
++    let ttl = all.iter().filter_map(|it| it["TTL"].as_u64()).min().unwrap_or(60);
++    Ok((found, ttl))
++}
+diff --git a/engine/servo-net/proxy.rs b/engine/servo-net/proxy.rs
+index 975a45b..86b74d5 100644
+--- a/engine/servo-net/proxy.rs
++++ b/engine/servo-net/proxy.rs
+@@ -306,18 +306,18 @@ impl fmt::Display for Failure {
+         match &self.reason {
+             Reason::Unreachable => write!(
+                 formatter,
+-                "The proxy {address} does not answer. It is set in this computer's settings or by an extension."
++                "O proxy {address} não responde. Ele vem das configurações deste computador, de uma extensão ou do WARP ligado neste navegador."
+             ),
+             Reason::NeedsSignIn(words) if !takes_basic(words) => write!(
+                 formatter,
+-                "The proxy {address} wants a kind of sign-in that Sanderling does not have yet."
++                "O proxy {address} pede um tipo de login que este navegador ainda não tem."
+             ),
+             Reason::NeedsSignIn(_) => {
+-                write!(formatter, "The proxy {address} asks for a name and a password.")
++                write!(formatter, "O proxy {address} pede nome e senha.")
+             },
+             Reason::Refused(answer) => write!(
+                 formatter,
+-                "The proxy {address} could not connect to the site ({answer})."
++                "O proxy {address} não conseguiu chegar ao site ({answer})."
+             ),
+         }
+     }
+diff --git a/engine/servo-net/request_filter.rs b/engine/servo-net/request_filter.rs
+index 8b7f62b..7c2471c 100644
+--- a/engine/servo-net/request_filter.rs
++++ b/engine/servo-net/request_filter.rs
+@@ -221,8 +221,14 @@ impl Service<Name> for Resolver {
+ 
+     fn call(&mut self, name: Name) -> Self::Future {
+         let host = name.as_str().to_owned();
+-        let found = self.0.call(name);
+-        Box::pin(async move { Ok(allowed_addresses(&host, found.await?)?.into_iter()) })
++        let mut system = self.0.clone();
++        Box::pin(async move {
++            let found = match crate::privacy::look_up(&host).await {
++                Some(found) => found?,
++                None => system.call(name).await?.collect(),
++            };
++            Ok(allowed_addresses(&host, found.into_iter())?.into_iter())
++        })
+     }
+ }
+ 
+@@ -273,7 +279,7 @@ pub(crate) fn blocked() -> NetworkError {
+     NetworkError::ResourceLoadError(BLOCKED.into())
+ }
+ 
+-pub const BLOCKED: &str = "blocked by an ad blocker or an extension";
++pub const BLOCKED: &str = "bloqueado pelo bloqueador de anúncios ou por uma extensão";
+ 
+ /// The type and the content for [`Action::Empty`].
+ pub(crate) fn empty(destination: Destination) -> (&'static str, &'static [u8]) {
 diff --git a/engine/servo-net/resource_thread.rs b/engine/servo-net/resource_thread.rs
 index 696bb4f..a8cec35 100644
 --- a/engine/servo-net/resource_thread.rs
@@ -88,3 +720,56 @@ index 696bb4f..a8cec35 100644
                  FetchChannels::Hover(since) => {
                      if let Some(tab) = request_builder.target_webview_id &&
                          let Some(guesses) = self.link_guesses(http_state)
+diff --git a/engine/servo-net/websocket_loader.rs b/engine/servo-net/websocket_loader.rs
+index 6a466cb..72b5168 100644
+--- a/engine/servo-net/websocket_loader.rs
++++ b/engine/servo-net/websocket_loader.rs
+@@ -322,7 +322,11 @@ async fn run_ws_loop(
+ }
+ 
+ async fn connect_directly(domain: &str, port: u16) -> std::io::Result<ProxyStream> {
+-    let found = tokio::net::lookup_host((domain, port)).await?;
++    let found: Vec<_> = match crate::privacy::look_up(domain).await {
++        Some(found) => found?,
++        None => tokio::net::lookup_host((domain, port)).await?.collect(),
++    };
++    let found = found.into_iter().map(|address| (address.ip(), port).into());
+     let addresses = request_filter::allowed_addresses(domain, found)?;
+     Ok(ProxyStream::direct(TcpStream::connect(&*addresses).await?))
+ }
+diff --git a/engine/servo-url/origin.rs b/engine/servo-url/origin.rs
+index f782733..e381213 100644
+--- a/engine/servo-url/origin.rs
++++ b/engine/servo-url/origin.rs
+@@ -18,7 +18,7 @@ pub const EXTENSION_SCHEME: &str = "chrome-extension";
+ 
+ /// Sanderling: the scheme of the browser's own pages, such as the settings. They are part of the
+ /// program, and only the browser itself opens them.
+-pub const BROWSER_SCHEME: &str = "sanderling";
++pub const BROWSER_SCHEME: &str = "navegador";
+ 
+ /// Sanderling: whether pages with this scheme come from this computer and have an origin, by their
+ /// host. The specification only knows that of the web.
+@@ -233,7 +233,8 @@ impl ImmutableOrigin {
+         match self {
+             ImmutableOrigin::Opaque(_) => Cow::Borrowed("null"),
+             // Sanderling: without the port, which is there only because the type needs one.
+-            ImmutableOrigin::Tuple(scheme, host, _) if is_local_with_origin(scheme) => {
++            // navegador-win7: `file` só como nome de quem guarda, ver `GlobalScope::storage_origin`.
++            ImmutableOrigin::Tuple(scheme, host, _) if scheme == "file" || is_local_with_origin(scheme) => {
+                 Cow::Owned(format!("{scheme}://{host}"))
+             },
+             ImmutableOrigin::Tuple(..) => {
+diff --git a/engine/servo-url/outside.rs b/engine/servo-url/outside.rs
+index 64adcb8..8474f95 100644
+--- a/engine/servo-url/outside.rs
++++ b/engine/servo-url/outside.rs
+@@ -132,7 +132,7 @@ fn what_leads_outside() {
+         "smb://example.com/a",
+         "ssh://-oProxyCommand=a@example.com",
+         "chrome-extension://abc/a.html",
+-        "sanderling://settings/",
++        "navegador://settings/",
+     ] {
+         assert!(!leads(url), "{url}");
+     }

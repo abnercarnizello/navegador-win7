@@ -420,6 +420,28 @@ index 7d514c9..364168a 100644
  
  /// A struct responsible for managing paint-side animations. Currently this only handles text caret
  /// blinking, but the idea is that in the future this would handle other types of paint-side
+diff --git a/engine/servo-webgl/webgl_thread.rs b/engine/servo-webgl/webgl_thread.rs
+index ae64d3b..b2caa4d 100644
+--- a/engine/servo-webgl/webgl_thread.rs
++++ b/engine/servo-webgl/webgl_thread.rs
+@@ -1509,12 +1509,12 @@ impl WebGLImpl {
+                 sender.send(value).unwrap_or_default()
+             },
+             WebGLCommand::GetParameterString(param, ref sender) => {
+-                let gl_param = match param {
+-                    ParameterString::UnmaskedVendor => gl::VENDOR,
+-                    ParameterString::UnmaskedRenderer => gl::RENDERER,
++                // navegador-win7: o modelo da placa de vídeo reconhece o computador. Esta é a mais comum, para todos.
++                let value = match param {
++                    ParameterString::UnmaskedVendor => "Intel",
++                    ParameterString::UnmaskedRenderer => "Intel(R) HD Graphics, or similar",
+                 };
+-                let value = gl.get_parameter_string(gl_param);
+-                sender.send(value).unwrap_or_default()
++                sender.send(value.to_owned()).unwrap_or_default()
+             },
+             WebGLCommand::GetProgramValidateStatus(program, ref sender) => sender
+                 .send(gl.get_program_validate_status(program.glow()))
 diff --git a/engine/webrender/src/render_api.rs b/engine/webrender/src/render_api.rs
 index 64c787e..60eef9f 100644
 --- a/engine/webrender/src/render_api.rs

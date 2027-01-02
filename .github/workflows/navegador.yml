@@ -1,0 +1,122 @@
+# Compila o navegador completo em Rust, em português e com a privacidade ligada de fábrica, e testa no Windows. Não publica nada.
+name: navegador
+on:
+  push:
+    branches: [rust-puro]
+    paths: ['servo/navegador/**', 'servo/altera.sh', 'servo/alteracoes/*', 'servo/motor/src/flash.*', '.github/workflows/navegador.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: navegador
+  cancel-in-progress: true
+env:
+  CARGO_TARGET_DIR: C:\t
+  CARGO_INCREMENTAL: "0"
+  PYTHONUTF8: "1"
+jobs:
+  flash:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: cache
+        with:
+          path: flash
+          key: flash-${{ hashFiles('servo/flash.sh', 'servo/ruffle/**') }}
+      - name: Compila o Ruffle
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          unset CARGO_TARGET_DIR # é um caminho do Windows
+          export PATH="$(ls -d /opt/hostedtoolcache/node/24*/x64/bin | tail -1):$PATH"
+          bash servo/flash.sh "$RUNNER_TEMP/obra" flash
+          cp "$RUNNER_TEMP/obra/teste/Main.swf" flash/teste.swf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: flash, path: flash }
+
+  compila:
+    needs: flash
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            C:\t
+            ~/.cargo/registry
+          key: navegador-${{ github.run_id }}
+          restore-keys: navegador-
+      - name: Base, mudanças e português
+        shell: bash
+        run: |
+          bash servo/altera.sh
+          python servo/navegador/traduz.py servo/motor/base/src
+          cd servo/motor/base && rustup toolchain install && python packaging/rust_only.py
+      - name: Compila
+        working-directory: servo/motor/base
+        shell: bash
+        run: cargo build --release --locked --bin sanderling 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' | grep -A12 -E '^error|Finished' ; exit ${PIPESTATUS[0]}
+      - name: Testes do que mudou
+        working-directory: servo/motor/base
+        shell: bash
+        run: cargo test --release --locked --bin sanderling -- privacy:: flash:: 2>&1 | grep -v Compiling | tail -25 ; exit ${PIPESTATUS[0]}
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: |
+            C:\t
+            ~/.cargo/registry
+          key: navegador-${{ github.run_id }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: flash, path: flash }
+      - name: Pacote
+        shell: bash
+        run: |
+          mkdir -p navegador/dados; cp /c/t/release/sanderling.exe navegador/navegador.exe; cp -r servo/motor/base/lists navegador/; rm flash/teste.swf; mv flash navegador/
+          cp servo/navegador/LEIA-ME.txt navegador/; echo 'Aqui ficam seus favoritos, histórico e cookies.' > navegador/dados/o-que-e-isto.txt
+          (cd servo/motor/base && python ../../licencas.py ../../../navegador/LICENCAS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: navegador, path: navegador }
+
+  testa:
+    needs: compila
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: navegador, path: navegador }
+      # A máquina do GitHub não tem placa de vídeo. O Mesa do MSYS2 faz o papel dela; não vai no pacote.
+      - name: OpenGL por software, só para o teste
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa | tail -2
+          cp /c/msys64/ucrt64/bin/*.dll navegador/
+          echo GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
+      - name: Privacidade
+        shell: pwsh
+        run: |
+          Move-Item navegador/dados guarda
+          python servo/navegador/teste/privacidade.py navegador/navegador.exe
+          $r = $LASTEXITCODE; Move-Item guarda navegador/dados; exit $r
+      - name: Sites comuns, uma aba para cada
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust
+          Get-ChildItem navegador/dados | ForEach-Object { "DADOS $($_.Name)" }
+          Remove-Item navegador/dados/* -Recurse -Force
+          '{"ad_blocking": false}' | Set-Content navegador/dados/settings.json
+          ./servo/navegador/teste/sites.ps1 navegador/navegador.exe rust-sem-bloqueio -Espera 15 -SemPrint
+          ./servo/navegador/teste/sites.ps1 'C:\Program Files\Google\Chrome\Application\chrome.exe' chrome -Espera 15 -SemPrint -Com "--user-data-dir=$env:RUNNER_TEMP\c", '--no-first-run', '--no-default-browser-check'
+      # Só páginas públicas, sem entrar em nenhuma.
+      - name: Prints
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for f in *.png; do [ -f "$f" ] && magick "$f" -resize 900x -quality 55 p.jpg && echo "IMG $(basename "$f" .png) $(base64 -w0 p.jpg)"; done

@@ -1,0 +1,876 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index ec51422..36b63f4 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -7890,6 +7890,7 @@ dependencies = [
+  "sanderling-store",
+  "serde",
+  "serde_json",
++ "servo-allocator",
+  "servo-base",
+  "servo-config",
+  "servo-embedder-traits",
+diff --git a/build.rs b/build.rs
+index 59614f9..540b266 100644
+--- a/build.rs
++++ b/build.rs
+@@ -39,7 +39,7 @@ const NOT_FOR_PAGES: [&str; 31] = [
+ 
+ fn main() {
+     println!("cargo:rerun-if-changed=build.rs");
+-    println!("cargo:rerun-if-changed=packaging/sanderling.ico");
++    println!("cargo:rerun-if-changed=packaging/navegador.ico");
+     if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+         println!("cargo:rustc-link-arg-bins=delayimp.lib");
+         for library in NOT_FOR_PAGES {
+@@ -55,9 +55,9 @@ fn main() {
+     }
+     #[cfg(windows)]
+     winresource::WindowsResource::new()
+-        .set_icon("packaging/sanderling.ico")
+-        .set("ProductName", "Sanderling")
+-        .set("FileDescription", "Sanderling")
++        .set_icon("packaging/navegador.ico")
++        .set("ProductName", "Navegador")
++        .set("FileDescription", "Navegador")
+         .compile()
+         .expect("could not add the icon");
+ }
+diff --git a/src/address.rs b/src/address.rs
+index b2367d9..3e76701 100644
+--- a/src/address.rs
++++ b/src/address.rs
+@@ -35,7 +35,7 @@ fn as_address(typed: &str) -> Option<Url> {
+     }
+     if let Ok(url) = Url::parse(typed) {
+         let is_address = match url.scheme() {
+-            "http" | "https" | "file" | "chrome-extension" | "sanderling" => typed.contains("://"),
++            "http" | "https" | "file" | "chrome-extension" | "navegador" => typed.contains("://"),
+             "about" | "data" => true,
+             // For another app. A search would send what is in it to the search engine.
+             "mailto" => url.path().contains('@'),
+diff --git a/src/browser.rs b/src/browser.rs
+index 45d8292..5bf1ce5 100644
+--- a/src/browser.rs
++++ b/src/browser.rs
+@@ -94,6 +94,7 @@ use crate::bookmarks::{Bookmarks, Place};
+ use crate::download_list::{DownloadList, Wish};
+ use crate::editor::Editor;
+ use crate::files;
++use crate::flash;
+ use crate::find_bar::FindBar;
+ use crate::frame::{self, Frame};
+ use crate::full_screen_note::FullScreenNote;
+@@ -112,6 +113,7 @@ use crate::overlay::{Outcome, Overlay, Room};
+ use crate::page_note::{self, PageNote};
+ use crate::picture;
+ use crate::popup::Popup;
++use crate::privacy;
+ use crate::private::{self, PrivateWindows};
+ use crate::running;
+ use crate::session::Session;
+@@ -177,7 +179,7 @@ const ZOOM_STEPS: [f32; 16] = [
+ 
+ /// The name of `packaging/linux/sanderling.desktop`.
+ #[cfg(all(unix, not(target_os = "macos")))]
+-const APP_ID: &str = "sanderling";
++const APP_ID: &str = "navegador";
+ 
+ pub struct Options {
+     /// None opens an empty tab.
+@@ -2829,8 +2831,18 @@ impl App {
+         // Whoever starts now waits for the end of this one, and does not hand anything to it.
+         self.requests = mpsc::channel().1;
+         let restart = (self.shared.as_ref()).and_then(|shared| shared.restart.take());
++        let mut forgotten = None;
++        if let Some(window) = self.windows.first_mut().filter(|it| it.settings.forget_on_exit && restart.is_none()) {
++            forgotten = window.session.as_ref().and_then(|_| data_folder().ok());
++            window.servo.site_data_manager().forget(&servo::Sites::All);
++            window.servo.network_manager().clear_cache();
++            window.clear_history(None);
++        }
+         // Saves the cookies, which the next one reads.
+         self.close();
++        if let Some(data) = forgotten {
++            forget_visits(&data);
++        }
+         // The next one would hand its tabs to this one otherwise.
+         self.only = None;
+         match restart {
+@@ -3393,7 +3405,10 @@ fn start_engine(
+     }
+     // Cookies, what sites store, and downloaded files.
+     let profile = data.as_ref().map(|data| data.join("profile"));
+-    let is_new = profile.as_ref().is_some_and(|profile| !profile.exists());
++    if let Some(data) = data.as_ref().filter(|_| settings.forget_on_exit) {
++        // O que tenha ficado de um fim que não foi o normal.
++        forget_visits(data);
++    }
+     if let Some(profile) = &profile {
+         std::fs::create_dir_all(profile)
+             .map_err(|error| format!("could not make {}: {error}", profile.display()))?;
+@@ -3419,7 +3434,7 @@ fn start_engine(
+ 
+     let has_webgl = cfg!(feature = "webgl") && settings.webgl.unwrap_or(true);
+     // Private windows are a process of their own.
+-    if private::is_private() || !settings.guess_links.unwrap_or(true) {
++    if private::is_private() || !settings.guess_links.unwrap_or(false) {
+         net::link_guesses::turn_off();
+     }
+     if private::is_private() || !settings.machine_code.unwrap_or(true) {
+@@ -3464,6 +3479,7 @@ fn start_engine(
+         proxies.choose_from(files.join("extensions").join(PROXY_FILE));
+     }
+     extensions.set_proxies(proxies.clone());
++    privacy::apply(settings, &proxies);
+     proxies.use_for_all();
+     ad_blocker.set_waker(waker.clone_box());
+     servo::page_filter::set(Some(ad_blocker.clone()));
+@@ -3474,6 +3490,12 @@ fn start_engine(
+     if protocols.register(page::SCHEME, settings_page).is_err() {
+         unreachable!("the scheme is allowed and there is no other handler");
+     }
++    // navegador-win7: o Ruffle, que faz o papel do Flash. Sem a pasta dele, não há Flash.
++    let ruffle = std::env::current_exe()?.with_file_name("flash");
++    let has_flash = ruffle.join("ruffle.js").is_file();
++    if has_flash {
++        let _ = protocols.register("flash", flash::Flash { pasta: ruffle, sites: Some(settings.flash_on.clone()) });
++    }
+     let servo = ServoBuilder::default()
+         .opts(engine_options)
+         .preferences(preferences)
+@@ -3484,20 +3506,20 @@ fn start_engine(
+     servo.keep_left_pages_for(KEEP_LEFT_PAGES_FOR);
+     proxies.set_downloader(servo.network_manager().downloader());
+     // The normal windows see to it.
+-    let (mut updates, mut usage) = (None, None);
++    let (updates, usage) = (None, None);
+     if let Some(data) = &data {
+         let downloader = servo.network_manager().downloader();
+         lists::keep_up_to_date(&ad_blocker, list_folders.clone(), downloader.clone());
+-        let is_on = settings.updates.unwrap_or(true);
+-        if options.is_plain() {
+-            let is_on = settings.usage_report.unwrap_or(true);
+-            usage = Usage::start(is_on, is_new, data, downloader.clone());
+-        }
+-        updates = Updates::start(is_on, downloader, waker.clone_box());
++        // navegador-win7: nada conta que este navegador é usado, e quem faz o Sanderling não sabe dele.
+     }
+ 
+     let content = Rc::new(UserContentManager::new(&servo));
+     extensions.install(&content)?;
++    if has_flash {
++        let sites = serde_json::to_string(&settings.flash_on)?;
++        let script = format!("window.__flash_sites__={sites};{}", include_str!("flash.js"));
++        content.add_script(Rc::new(servo::UserScript::new(script, None)));
++    }
+     Ok(Rc::new(Shared {
+         servo,
+         extensions,
+@@ -3892,8 +3914,21 @@ fn copied_extensions() -> Vec<PathBuf> {
+ }
+ 
+ /// Where Sanderling keeps its own files for this user.
++/// navegador-win7: apaga o que diz por onde se andou. Ficam favoritos, extensões e configurações.
++fn forget_visits(data: &std::path::Path) {
++    for folder in ["profile", "sessions"] {
++        let _ = std::fs::remove_dir_all(data.join(folder));
++    }
++    let _ = std::fs::remove_file(data.join("history.redb"));
++}
++
+ pub fn data_folder() -> Result<PathBuf, Box<dyn Error>> {
+     let folder = |variable| std::env::var_os(variable).map(PathBuf::from);
++    // navegador-win7: com a pasta `dados` ao lado do programa, tudo fica nela, e nada no computador.
++    let beside = std::env::current_exe()?.with_file_name("dados");
++    if beside.is_dir() {
++        return Ok(beside);
++    }
+     if cfg!(windows) {
+         folder("LOCALAPPDATA").map(|folder| folder.join(NAME))
+     } else if cfg!(target_os = "macos") {
+@@ -3901,7 +3936,7 @@ pub fn data_folder() -> Result<PathBuf, Box<dyn Error>> {
+     } else {
+         folder("XDG_DATA_HOME")
+             .or_else(|| Some(folder("HOME")?.join(".local/share")))
+-            .map(|folder| folder.join("sanderling"))
++            .map(|folder| folder.join("navegador"))
+     }
+     .ok_or_else(|| "there is no folder for Sanderling's files".into())
+ }
+diff --git a/src/browser/ad_blocking.rs b/src/browser/ad_blocking.rs
+index 9b67bdb..e6f7dc8 100644
+--- a/src/browser/ad_blocking.rs
++++ b/src/browser/ad_blocking.rs
+@@ -5,6 +5,7 @@ use sanderling::ad_block::{lists, site};
+ use super::Browser;
+ use super::bookmark_bar::Choice;
+ use crate::menu::Row;
++use crate::privacy;
+ use crate::settings_page;
+ use crate::strip::{self, ShieldView};
+ 
+@@ -53,6 +54,14 @@ impl Browser {
+             "Turn on ad blocking"
+         };
+         rows.push(Row::new(toggle, Choice::ToggleAdBlocking));
++        if let Some(port) = self.settings.warp {
++            let status = match privacy::is_warp_there(port) {
++                true => "WARP ligado: as páginas de fora passam por ele",
++                false => "WARP parado: nenhuma página de fora abre",
++            };
++            rows.push(Row::separator());
++            rows.push(Row::new(status, Choice::OpenSettings("privacy")));
++        }
+         rows.push(Row::separator());
+         rows.extend(self.pop_up_rows());
+         let scale = self.window.scale_factor();
+@@ -76,6 +85,7 @@ impl Browser {
+ 
+     pub(super) fn ad_choices_changed(&mut self) {
+         self.save_settings();
++        privacy::apply(&self.settings, &self.shared.proxies);
+         self.ad_blocker.choose(
+             self.settings.ad_blocking.unwrap_or(true),
+             self.settings.ads_allowed_on.iter().cloned(),
+diff --git a/src/browser/main_menu.rs b/src/browser/main_menu.rs
+index 9709502..4c783f1 100644
+--- a/src/browser/main_menu.rs
++++ b/src/browser/main_menu.rs
+@@ -59,8 +59,6 @@ impl Browser {
+             Row::separator(),
+             row("Settings (Ctrl+,)", Choice::OpenSettings("")),
+             row("Extensions", Choice::OpenSettings("extensions")),
+-            Row::new("Updates", Choice::Updates).with_arrow(),
+-            Row::new("Report a problem", Choice::Report).with_arrow(),
+         ];
+         let scale = self.window.scale_factor();
+         let anchor = self.with_view(|view, _| strip::scaled(view.menu_area(), scale));
+diff --git a/src/browser/settings_page.rs b/src/browser/settings_page.rs
+index 232ed0e..118a624 100644
+--- a/src/browser/settings_page.rs
++++ b/src/browser/settings_page.rs
+@@ -20,6 +20,7 @@ use super::{App, Browser};
+ use crate::appearance::Appearance;
+ use crate::settings_page::{Question, address, is_own};
+ use crate::updates::{Status, name_of_this_version};
++use crate::privacy::{self, Dns};
+ use crate::{address as addresses, default_browser, files, private};
+ 
+ /// Has the page ask for everything again. Does nothing in one that is still loading.
+@@ -70,6 +71,12 @@ enum Change {
+     InterfaceSize(f64),
+     ReopenTabs(bool),
+     AdBlocking(bool),
++    SeparateCookies(bool),
++    ProtectRequests(bool),
++    Dns(Dns),
++    /// Nada é desligado.
++    Warp(Option<u16>),
++    ForgetOnExit(bool),
+     PopUpBlocking(bool),
+     KeepHistory(bool),
+     GuessLinks(bool),
+@@ -88,6 +95,7 @@ enum List {
+     AdsAllowedOn,
+     PopUpsAllowedOn,
+     LocalNetworkAllowedOn,
++    FlashOn,
+ }
+ 
+ impl App {
+@@ -226,6 +234,26 @@ impl Browser {
+                 self.settings.ad_blocking = (!is_on).then_some(false);
+                 self.ad_choices_changed();
+             }
++            Change::SeparateCookies(is_on) => {
++                self.settings.separate_cookies = (!is_on).then_some(false);
++                self.privacy_changed();
++            }
++            Change::ProtectRequests(is_on) => {
++                self.settings.protect_requests = (!is_on).then_some(false);
++                self.privacy_changed();
++            }
++            Change::Dns(dns) => {
++                self.settings.dns = Some(dns);
++                self.privacy_changed();
++            }
++            Change::Warp(port) => {
++                self.settings.warp = port;
++                self.privacy_changed();
++            }
++            Change::ForgetOnExit(is_on) => {
++                self.settings.forget_on_exit = is_on;
++                self.save_settings();
++            }
+             Change::PopUpBlocking(is_on) => {
+                 self.settings.pop_up_blocking = (!is_on).then_some(false);
+                 self.pop_up_choices_changed();
+@@ -236,7 +264,7 @@ impl Browser {
+             }
+             Change::UsageReport(is_on) => self.count_usage(is_on),
+             Change::GuessLinks(is_on) => {
+-                self.settings.guess_links = (!is_on).then_some(false);
++                self.settings.guess_links = is_on.then_some(true);
+                 net::link_guesses::turn(is_on);
+                 self.save_settings();
+             }
+@@ -265,6 +293,11 @@ impl Browser {
+         }
+     }
+ 
++    fn privacy_changed(&mut self) {
++        self.save_settings();
++        privacy::apply(&self.settings, &self.shared.proxies);
++    }
++
+     /// Puts the browser's own interface into the size that is set. Pages stay as large as they are.
+     pub(super) fn resize_interface(&mut self) {
+         if self.window.set_interface_size(self.settings.interface_size()) {
+@@ -288,6 +321,7 @@ impl Browser {
+             List::AdsAllowedOn => &mut self.settings.ads_allowed_on,
+             List::PopUpsAllowedOn => &mut self.settings.pop_ups_allowed_on,
+             List::LocalNetworkAllowedOn => &mut self.settings.local_network_allowed_on,
++            List::FlashOn => &mut self.settings.flash_on,
+             List::StartPages => unreachable!("these are addresses"),
+         }
+     }
+@@ -324,7 +358,7 @@ impl Browser {
+ 
+     fn list_changed(&mut self, list: List) {
+         match list {
+-            List::StartPages => self.save_settings(),
++            List::StartPages | List::FlashOn => self.save_settings(),
+             List::AdsAllowedOn => self.ad_choices_changed(),
+             List::PopUpsAllowedOn => self.pop_up_choices_changed(),
+             List::LocalNetworkAllowedOn => {
+@@ -393,7 +427,6 @@ impl Browser {
+             SEARCH_ENGINES.map(|(name, address)| json!({ "name": name, "address": address }));
+         let folder = (self.downloads.as_ref().map(|downloads| downloads.folder()))
+             .or_else(downloads::folder);
+-        let updates = (self.shared.updates.as_ref()).filter(|updates| updates.is_possible());
+         json!({
+             "version": name_of_this_version(),
+             // Null where the system cannot be asked.
+@@ -412,11 +445,19 @@ impl Browser {
+             "start_pages": settings.start_pages,
+             "ad_blocking": self.ad_blocker.is_on(),
+             "ads_allowed_on": settings.ads_allowed_on,
++            "separate_cookies": settings.separate_cookies.unwrap_or(true),
++            "protect_requests": settings.protect_requests.unwrap_or(true),
++            "dns": privacy::dns(settings),
++            "warp": settings.warp,
++            "warp_port": privacy::WARP_PORT,
++            "is_warp_there": settings.warp.is_some_and(privacy::is_warp_there),
++            "forget_on_exit": settings.forget_on_exit,
+             "pop_up_blocking": self.tabs.blocks_pop_ups.get(),
+             "pop_ups_allowed_on": settings.pop_ups_allowed_on,
+             "local_network_allowed_on": settings.local_network_allowed_on,
++            "flash_on": settings.flash_on,
+             "keep_history": self.keeps_history(),
+-            "guess_links": settings.guess_links.unwrap_or(true),
++            "guess_links": settings.guess_links.unwrap_or(false),
+             // Null in copies that do not count, which get no switch.
+             "usage_report": self.can_count_usage().then(|| self.counts_usage()),
+             "sleep_after_minutes": settings.sleep_after().map_or(0.0, |time| time.as_secs_f32() / 60.0),
+@@ -424,14 +465,7 @@ impl Browser {
+             "sandbox": settings.sandbox.unwrap_or(true),
+             "downloads": folder,
+             "can_import": self.data.is_some(),
+-            "updates": updates.map(|updates| json!({
+-                "is_on": updates.is_on(),
+-                "status": status_line(updates),
+-                "is_ready": matches!(updates.status(), Status::Ready { .. }),
+-                "is_blocked": updates.is_blocked(),
+-                // A restart would end them.
+-                "is_busy": self.downloads_view.is_some_and(|view| view.is_running),
+-            })),
++            "updates": null,
+         })
+     }
+ }
+diff --git a/src/extensions/rules.rs b/src/extensions/rules.rs
+index b4a8ce5..a1099a9 100644
+--- a/src/extensions/rules.rs
++++ b/src/extensions/rules.rs
+@@ -1427,6 +1427,13 @@ impl RequestFilter for Rules {
+             };
+         }
+         let mut verdict = self.check_for_extensions(request, true);
++        if matches!(verdict.action, Action::Continue)
++            && request.is_navigation_request()
++            && request.method == http::Method::GET
++            && let Some(url) = net::privacy::without_tracking(request.current_url().as_url())
++        {
++            verdict.action = Action::Redirect(url.into());
++        }
+         // An extension may have a script to put in place of a tracker's, which is better than
+         // nothing at all.
+         if matches!(verdict.action, Action::Continue)
+diff --git a/src/identity.rs b/src/identity.rs
+index d379e9d..57bd1cd 100644
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -1,34 +1,7 @@
+ //! How the browser introduces itself to websites.
+ 
+-use servo::UserAgentPlatform;
+-
+-/// Servo's user agent with this browser's own name in it, so that sites can recognize it. It keeps
+-/// "Firefox", which Servo has there because many sites look for a name that they know. Some servers
+-/// refuse "Firefox" without "Gecko" as malformed (PlayFab, which signs players in to games), so that
+-/// is there too, with the date that never changes.
++/// navegador-win7: o mesmo que o Firefox de longo prazo diz em todo Windows de 64 bits. Um nome próprio reconheceria quem navega,
++/// e muitos sites não deixam entrar quem não conhecem.
+ pub fn user_agent() -> String {
+-    let name = concat!("Sanderling/", env!("CARGO_PKG_VERSION"), " Firefox/");
+-    UserAgentPlatform::default()
+-        .to_user_agent_string()
+-        .replace("Servo/", "Gecko/20100101 Servo/")
+-        .replace("Firefox/", name)
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn has_our_name_between_the_others() {
+-        let user_agent = user_agent();
+-        let names: Vec<_> = user_agent
+-            .split(' ')
+-            .filter_map(|part| part.split_once('/'))
+-            .map(|(name, _)| name)
+-            .collect();
+-        assert_eq!(
+-            names,
+-            ["Mozilla", "Gecko", "Servo", "Sanderling", "Firefox"]
+-        );
+-    }
++    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0".into()
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index b7eda2b..f017217 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,7 +1,7 @@
+ //! Pieces shared by the browser, its benchmark and its tests.
+ 
+ /// What the browser is called, wherever people see it.
+-pub const NAME: &str = "Sanderling";
++pub const NAME: &str = "Navegador";
+ 
+ use std::sync::atomic::{AtomicBool, Ordering};
+ 
+diff --git a/src/main.rs b/src/main.rs
+index 08add5e..022d7c7 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,3 +1,4 @@
++#![recursion_limit = "256"]
+ // A program that opens windows, so that Windows does not give it a console.
+ #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+ 
+@@ -57,6 +58,8 @@ mod text;
+ mod text_field;
+ mod text_size;
+ mod updates;
++mod flash;
++mod privacy;
+ mod usage;
+ mod window;
+ 
+@@ -70,13 +73,13 @@ use std::path::PathBuf;
+ use std::process::ExitCode;
+ use std::time::Instant;
+ 
+-const USAGE: &str = "usage: sanderling [--private] [--left-monitor] [--allow-ads] [--extension FOLDER]... [--reopen FILE] [URL]
+-       sanderling --measure [--allow-ads] [--extension FOLDER]... URL
+-       sanderling --pdf FILE [--allow-ads] URL
+-For AI agents, each with a profile of its own:
+-       sanderling --mcp [--show] [--left-monitor] [--allow-ads]
+-       sanderling --read [--allow-ads] URL
+-       sanderling --mcp-setup";
++const USAGE: &str = "uso: navegador [--private] [--left-monitor] [--allow-ads] [--extension PASTA]... [--reopen ARQUIVO] [URL]
++       navegador --measure [--allow-ads] [--extension PASTA]... URL
++       navegador --pdf ARQUIVO [--allow-ads] URL
++Para agentes de IA, com um perfil só deles:
++       navegador --mcp [--show] [--left-monitor] [--allow-ads]
++       navegador --read [--allow-ads] URL
++       navegador --mcp-setup";
+ 
+ fn main() -> ExitCode {
+     let started = Instant::now();
+diff --git a/src/privacy.rs b/src/privacy.rs
+new file mode 100644
+index 0000000..182c2d4
+--- /dev/null
++++ b/src/privacy.rs
+@@ -0,0 +1,101 @@
++//! navegador-win7: leva as escolhas de privacidade do usuário para a rede, e diz como está o WARP.
++
++use std::net::{Ipv4Addr, TcpStream};
++use std::time::Duration;
++
++use net::privacy::{Names, Privacy, set};
++use net::proxy::{Bypass, Kind, Rules, Server};
++use sanderling::proxy::{self, Proxies};
++use serde::{Deserialize, Serialize};
++
++use crate::settings::Settings;
++
++/// Onde o app do WARP atende quando está em modo de proxy local, se ninguém mudou.
++pub const WARP_PORT: u16 = 40000;
++
++/// Quem diz o endereço de um site.
++#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
++#[serde(rename_all = "snake_case")]
++pub enum Dns {
++    System,
++    Encrypted,
++    OnlyEncrypted,
++}
++
++/// O que não sai do lugar com o WARP ligado: este computador e a rede de dentro.
++const INSIDE: [&str; 12] = [
++    "<local>", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10", "*.local",
++    "*.lan", "*.intranet", "*.internal", "*.corp",
++];
++
++/// Num computador de empresa, nomes iguais podem levar a outro lugar por dentro, e só o DNS de lá sabe. Fora disso, cifrado.
++pub fn dns(settings: &Settings) -> Dns {
++    let is_managed = std::env::var_os("USERDNSDOMAIN").is_some();
++    settings.dns.unwrap_or(if is_managed { Dns::System } else { Dns::Encrypted })
++}
++
++pub fn apply(settings: &Settings, proxies: &Proxies) {
++    set(Privacy {
++        separates_others: settings.separate_cookies.unwrap_or(true),
++        protects_requests: settings.protect_requests.unwrap_or(true),
++        names: match dns(settings) {
++            Dns::System => Names::System,
++            Dns::Encrypted => Names::Encrypted,
++            Dns::OnlyEncrypted => Names::OnlyEncrypted,
++        },
++        except: settings.ads_allowed_on.iter().cloned().collect(),
++    });
++    proxies.set_forced(settings.warp.map(|port| proxy::Settings {
++        rules: Rules {
++            bypass: INSIDE.iter().filter_map(|text| Bypass::parse(text)).collect(),
++            ..Rules::single(Server { kind: Kind::Socks5, host: Ipv4Addr::LOCALHOST.to_string(), port })
++        },
++        ..proxy::Settings::default()
++    }));
++}
++
++/// Se o app do WARP atende nesta porta. Com ele parado, nenhuma página de fora abre: nada sai sem passar por ele.
++pub fn is_warp_there(port: u16) -> bool {
++    TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_millis(200)).is_ok()
++}
++
++#[cfg(test)]
++mod tests {
++    use net::privacy::{addresses, is_inside, without_tracking};
++    use url::Url;
++
++    use super::*;
++
++    #[test]
++    fn what_is_inside_stays_inside() {
++        let all: Vec<_> = INSIDE.iter().filter_map(|text| Bypass::parse(text)).collect();
++        assert_eq!(all.len(), INSIDE.len());
++    }
++
++    #[test]
++    fn tracking_goes_and_the_rest_stays() {
++        set(Privacy { protects_requests: true, except: ["loja.test".to_owned()].into(), ..Default::default() });
++        let clean = |url: &str| without_tracking(&Url::parse(url).unwrap()).map(String::from);
++        assert_eq!(clean("https://a.test/x?id=1&utm_source=b&FBCLID=c&q=a+b%20c#d").as_deref(), Some("https://a.test/x?id=1&q=a+b%20c#d"));
++        assert_eq!(clean("https://a.test/?gclid=1").as_deref(), Some("https://a.test/"));
++        assert_eq!(clean("https://a.test/?sid=1&gclidx=2"), None);
++        assert_eq!(clean("https://www.loja.test/?gclid=1"), None);
++        set(Privacy::default());
++    }
++
++    #[test]
++    fn names_from_inside_stay_inside() {
++        assert!(["servidor", "servidor.local", "pacs.intranet", "10.in-addr.arpa", "x.corp."].iter().all(|name| is_inside(name)));
++        assert!(is_inside("10.1.2.3") && !is_inside("8.8.8.8"));
++        assert!(!is_inside("amigoapp.com.br"));
++    }
++
++    #[test]
++    fn answers() {
++        let all = br#"{"Status":0,"Answer":[{"name":"a.test","type":5,"TTL":300,"data":"b.test."},{"name":"b.test","type":1,"TTL":60,"data":"192.0.2.1"}]}"#;
++        assert_eq!(addresses(all), Ok((vec!["192.0.2.1".parse().unwrap()], 60)));
++        assert_eq!(addresses(br#"{"Status":3}"#), Ok((vec![], 60)));
++        assert!(addresses(br#"{"Status":2}"#).is_err());
++        assert!(addresses(b"<html>").is_err());
++    }
++}
+diff --git a/src/proxy/mod.rs b/src/proxy/mod.rs
+index 05541c0..002d247 100644
+--- a/src/proxy/mod.rs
++++ b/src/proxy/mod.rs
+@@ -64,6 +64,8 @@ struct State {
+     system: System,
+     /// From variables such as `http_proxy`, for when the system has none.
+     variables: Rules,
++    /// navegador-win7: o WARP, que o usuário escolheu e vale mais que tudo.
++    forced: Option<Settings>,
+     /// What an extension wants. None leaves it to the system.
+     chosen: Option<Settings>,
+     /// Where the choice of the last extension is kept for private windows, and what was read.
+@@ -115,6 +117,7 @@ impl Proxies {
+             state: Mutex::new(State {
+                 system,
+                 variables,
++                forced: None,
+                 chosen: None,
+                 file: None,
+                 detection: Detection::default(),
+@@ -157,6 +160,10 @@ impl Proxies {
+         self.update(|state| state.chosen = settings);
+     }
+ 
++    pub fn set_forced(&self, settings: Option<Settings>) {
++        self.update(|state| state.forced = settings);
++    }
++
+     /// For private windows, where no extensions run: does as the file says that [`keep`] writes.
+     pub fn choose_from(&self, file: PathBuf) {
+         self.state().file = Some((file, None));
+@@ -209,7 +216,9 @@ impl Proxies {
+     fn update(&self, change: impl FnOnce(&mut State)) {
+         let mut state = self.state();
+         change(&mut state);
+-        let wanted = match (&state.chosen, &state.system) {
++        let chosen = state.forced.as_ref().or(state.chosen.as_ref());
++        let is_chosen = chosen.is_some();
++        let wanted = match (chosen, &state.system) {
+             (Some(chosen), _) => chosen.clone(),
+             (None, System::Unknown(since)) => {
+                 state.active = Active::Unknown(*since);
+@@ -225,7 +234,7 @@ impl Proxies {
+         let detected = state.detection.found.clone().filter(|_| wanted.detects);
+         let source = detected.map(Source::Address).or(wanted.script);
+         let mut rules = wanted.rules;
+-        if state.chosen.is_none() && source.is_none() && rules.is_empty() {
++        if !is_chosen && source.is_none() && rules.is_empty() {
+             rules = state.variables.clone();
+         }
+         let is_same = match (&state.active, &source) {
+diff --git a/src/settings.rs b/src/settings.rs
+index 8ce4f90..19bbf46 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -10,12 +10,13 @@ use serde_json::{Map, Value};
+ use url::Url;
+ 
+ use crate::appearance::Appearance;
++use crate::privacy::Dns;
+ use crate::printing::Paper;
+ 
+ pub const FILE: &str = "settings.json";
+ /// A copy of one that could not be read.
+ const DAMAGED: &str = "settings.damaged.json";
+-const SLEEP_AFTER_MINUTES: f32 = 10.0;
++const SLEEP_AFTER_MINUTES: f32 = 5.0;
+ 
+ #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+ #[serde(default)]
+@@ -57,6 +58,18 @@ pub struct Settings {
+     pub ad_blocking: Option<bool>,
+     /// The sites that may show ads anyway, such as `example.com`.
+     pub ads_allowed_on: Vec<String>,
++    /// Se os cookies de outro site dentro de uma página ficam separados, só para ela. Nada é sim.
++    pub separate_cookies: Option<bool>,
++    /// Se tenta HTTPS antes, tira da URL o que identifica quem clicou e pede que não vendam os dados. Nada é sim.
++    pub protect_requests: Option<bool>,
++    /// Ver `privacy::dns` para quando não há escolha.
++    pub dns: Option<Dns>,
++    /// A porta do WARP neste computador, se tudo que é de fora vai por ele.
++    pub warp: Option<u16>,
++    /// Os sites de fora que podem usar Flash, como `example.com`. Os da rede interna sempre podem.
++    pub flash_on: Vec<String>,
++    /// Se ao fechar apaga o histórico e o que os sites guardaram.
++    pub forget_on_exit: bool,
+     /// Whether windows that pages open without a click are blocked. None is yes.
+     pub pop_up_blocking: Option<bool>,
+     /// The sites that may open them anyway, such as `example.com`.
+diff --git a/src/settings_page/mod.rs b/src/settings_page/mod.rs
+index 742983d..11817a2 100644
+--- a/src/settings_page/mod.rs
++++ b/src/settings_page/mod.rs
+@@ -1,4 +1,4 @@
+-//! The settings as a page of the browser's own, at `sanderling://settings`. What it shows and does
++//! The settings as a page of the browser's own, at `navegador://settings`. What it shows and does
+ //! is in `browser/settings_page.rs`.
+ //!
+ //! It is an ordinary page, so it scrolls, takes text and follows the colours of the system without
+@@ -24,7 +24,7 @@ use servo::{EventLoopWaker, WebViewId};
+ use tokio::sync::oneshot;
+ use url::Url;
+ 
+-pub const SCHEME: &str = "sanderling";
++pub const SCHEME: &str = "navegador";
+ const HOST: &str = "settings";
+ /// Where the page asks. The question is the query, as JSON.
+ const ASK: &str = "/_ask";
+@@ -34,8 +34,8 @@ const STYLE: &str = include_str!("page.css");
+ const SCRIPT: &str = include_str!("page.js");
+ 
+ /// Nothing but its own files. Icons of extensions are in the answers.
+-const POLICY: &str = "default-src 'none'; script-src sanderling://settings/page.js; \
+-    style-src sanderling://settings/page.css; img-src data:; connect-src sanderling://settings; \
++const POLICY: &str = "default-src 'none'; script-src navegador://settings/page.js; \
++    style-src navegador://settings/page.css; img-src data:; connect-src navegador://settings; \
+     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+ 
+ /// The address of a part of the settings, such as "privacy". An empty name is the start.
+@@ -191,11 +191,11 @@ mod tests {
+     #[test]
+     fn only_from_here() {
+         let origin = |url: &str| Origin::Origin(ServoUrl::parse(url).unwrap().origin());
+-        assert!(is_from_here(&origin("sanderling://settings/privacy")));
++        assert!(is_from_here(&origin("navegador://settings/privacy")));
+         for other in [
+             "https://settings/",
+             "chrome-extension://settings/a.html",
+-            "sanderling://other/",
++            "navegador://other/",
+             "data:text/html,a",
+         ] {
+             assert!(!is_from_here(&origin(other)), "{other}");
+@@ -205,8 +205,8 @@ mod tests {
+ 
+     #[test]
+     fn addresses() {
+-        assert_eq!(address("privacy").as_str(), "sanderling://settings/privacy");
+-        assert_eq!(address("").as_str(), "sanderling://settings/");
++        assert_eq!(address("privacy").as_str(), "navegador://settings/privacy");
++        assert_eq!(address("").as_str(), "navegador://settings/");
+         assert!(is_own(&address("")) && !is_own(&Url::parse("https://settings/").unwrap()));
+     }
+ }
+diff --git a/src/settings_page/page.js b/src/settings_page/page.js
+index 4b61cc7..f3d1799 100644
+--- a/src/settings_page/page.js
++++ b/src/settings_page/page.js
+@@ -10,7 +10,6 @@ const PARTS = [
+   ["downloads", "Downloads", downloads],
+   ["extensions", "Extensions", extensions],
+   ["performance", "Performance", performance],
+-  ["updates", "Updates", updates],
+ ];
+ 
+ let state = null;
+@@ -338,6 +337,38 @@ function usageReport() {
+   return [toggle("usage_report", "Help count Sanderling users", note)];
+ }
+ 
++function connection() {
++  const isOn = state.warp !== null;
++  const port = make("input", {
++    "data-name": "warp port",
++    "aria-label": "Porta do WARP",
++    type: "number",
++    min: 1,
++    max: 65535,
++    value: state.warp ?? state.warp_port,
++  });
++  port.onchange = () => {
++    if (isOn && port.checkValidity()) set("warp", Number(port.value));
++  };
++  const warp = button("warp", "", () => set("warp", isOn ? null : Number(port.value) || state.warp_port), "switch");
++  warp.setAttribute("role", "switch");
++  warp.setAttribute("aria-checked", isOn);
++  warp.setAttribute("aria-label", "Usar o WARP");
++  const how =
++    "Precisa do app Cloudflare WARP neste computador, no modo de proxy local: Preferências, Avançado, Configurar proxy.";
++  const now = state.is_warp_there
++    ? "Ligado. As páginas de fora passam por ele; a rede interna, não. O Windows confere certificados por conta própria, fora dele."
++    : "O app do WARP não responde nesta porta. Enquanto isso, nenhuma página de fora abre. " + how;
++  return card(
++    choice("dns", "DNS", "Quem diz o endereço de cada site. Cifrado, a rede não vê quais sites você abre por ele. Se um sistema interno não abrir, use o do sistema. Janelas privadas já abertas só mudam ao reabrir.", [
++      ["Do sistema", "system"],
++      ["1.1.1.1 cifrado; se falhar, o do sistema", "encrypted"],
++      ["Só 1.1.1.1 cifrado", "only_encrypted"],
++    ]),
++    row("Usar o WARP", isOn ? now : how, port, warp),
++  );
++}
++
+ function privacy() {
+   const hour = 3600;
+   const parts = [];
+@@ -354,7 +385,23 @@ function privacy() {
+     );
+   }
+   parts.push(
+-    card(toggle("ad_blocking", "Block ads and trackers"), toggle("pop_up_blocking", "Block pop-ups")),
++    card(
++      toggle("ad_blocking", "Block ads and trackers"),
++      toggle("pop_up_blocking", "Block pop-ups"),
++      toggle(
++        "separate_cookies",
++        "Separar cookies de terceiros",
++        "O que um site guarda dentro de outro só vale ali, e não serve para seguir você.",
++      ),
++      toggle(
++        "protect_requests",
++        "Proteger os pedidos",
++        "Tenta HTTPS primeiro, tira do endereço os códigos de rastreio e pede que não vendam seus dados.",
++      ),
++      toggle("forget_on_exit", "Apagar tudo ao fechar", "Histórico, cookies e dados de sites. Você sai das suas contas."),
++    ),
++    heading("Conexão"),
++    connection(),
+     heading("Cookies and site data"),
+     ...siteData(),
+     heading("History"),
+@@ -409,6 +456,13 @@ function privacy() {
+       "Other sites cannot reach this computer, your router or your printer.",
+       "example.com",
+     ),
++    space(),
++    list(
++      "flash_on",
++      "Sites que podem usar Flash",
++      "Os da rede interna já podem. Vale a partir da próxima vez que o navegador abrir.",
++      "example.com",
++    ),
+   );
+   return parts;
+ }
+diff --git a/src/start_page/mod.rs b/src/start_page/mod.rs
+index f15e2a4..4dfe77b 100644
+--- a/src/start_page/mod.rs
++++ b/src/start_page/mod.rs
+@@ -253,7 +253,8 @@ impl StartPage {
+         }
+         let content = (self.layout.height * scale).round();
+         let free = room.height - room.top - content;
+-        let has_beach = free > (BEACH + 24.0) * scale;
++        // navegador-win7: o nome, a praia e os pássaros são a marca do Sanderling.
++        let has_beach = false;
+         let above = if has_beach {
+             (free - BEACH * scale) * 0.45
+         } else {
+@@ -288,16 +289,6 @@ impl StartPage {
+         let whole = Rect::new(0.0, 0.0, width, layout.height);
+         canvas.fill(&scaled(whole, scale), colors.front);
+ 
+-        let size = (NAME_HEIGHT / LETTERING_HEIGHT).min(width / LETTERING_WIDTH);
+-        let left = (width - LETTERING_WIDTH * size) / 2.0;
+-        let place = Affine::scale(scale) * Affine::translate((left, 0.0)) * Affine::scale(size);
+-        let color = if theme == Theme::Light {
+-            INK
+-        } else {
+-            colors.text
+-        };
+-        canvas.fill(&(place * outline(LETTERING)), color);
+-
+         for (index, (site, place)) in self.sites.iter().zip(&layout.sites).enumerate() {
+             if self.hovered == Some(index) {
+                 canvas.fill(&rounded(*place, 10.0, scale), colors.hover);

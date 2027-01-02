@@ -30,3 +30,59 @@ index 016eac1..69a3312 100644
  
      Some(RasterImage {
          metadata: ImageMetadata { width, height },
+diff --git a/engine/servo-pixels/snapshot.rs b/engine/servo-pixels/snapshot.rs
+index 0bdaba0..b668d34 100644
+--- a/engine/servo-pixels/snapshot.rs
++++ b/engine/servo-pixels/snapshot.rs
+@@ -3,8 +3,9 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ use std::borrow::Cow;
++use std::hash::{BuildHasher, RandomState};
+ use std::ops::{Bound, Deref, DerefMut, Range, RangeBounds};
+-use std::sync::Arc;
++use std::sync::{Arc, LazyLock};
+ 
+ use euclid::default::{Rect, Size2D};
+ use image::codecs::jpeg::JpegEncoder;
+@@ -396,6 +397,14 @@ impl Snapshot {
+         &mut self.data
+     }
+ 
++    /// navegador-win7: muda em um, que ninguém vê, a cor de alguns pontos de borda. Cada placa de vídeo desenha letras e curvas de um
++    /// jeito um pouco seu, e sites leem isso para reconhecer o computador. O sorteio dura o que dura o processo, que é de um site só;
++    /// repetir desfaz, para quem lê e grava de novo não ir estragando o desenho. Áreas lisas ficam como estão.
++    pub fn disguise(&mut self) {
++        static SEED: LazyLock<u64> = LazyLock::new(|| RandomState::new().hash_one(0));
++        disguise(&mut self.data, *SEED);
++    }
++
+     pub fn to_shared(&self) -> SharedSnapshot {
+         let (data, byte_range) = match &self.data {
+             SnapshotData::SharedMemory(data, byte_range) => (data.clone(), byte_range.clone()),
+@@ -437,6 +446,7 @@ impl Snapshot {
+         quality: Option<f64>,
+         encoder: &mut W,
+     ) -> Result<(), ImageError> {
++        self.disguise();
+         let width = self.size.width;
+         let height = self.size.height;
+         let alpha_mode = match image_type {
+@@ -595,3 +605,17 @@ impl SharedSnapshot {
+         (*self.data).clone()
+     }
+ }
++
++fn disguise(data: &mut [u8], seed: u64) {
++    let mut before = [0; 4];
++    for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
++        let now = *pixel;
++        // `| 1`: o que esta função muda não muda quem é borda.
++        let is_edge = (0..4).any(|i| now[i] | 1 != before[i] | 1);
++        before = now;
++        let chance = (seed ^ index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
++        if is_edge && index > 0 && now[3] == u8::MAX && chance < 24 {
++            pixel[chance as usize % 3] ^= 1;
++        }
++    }
++}
