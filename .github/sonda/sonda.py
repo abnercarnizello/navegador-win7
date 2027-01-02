@@ -23,7 +23,7 @@ for e in args[2:]:
     usa("evaluate", script=f"""history.replaceState(null, '', {json.dumps(u.path or '/')}); const nonce = /nonce-([^']+)/.exec(window.__p ?? '')?.[1] ?? '';
       const h = window.__html.replace(/(\\snonce=")[^"]*/g, (_, a) => a + nonce).replace(/(<script[^>]*\\ssrc=")data:([^",;]*)[^",]*?(;base64)?,([^"]*)"/g, (_, a, tipo, b64, c) => a + URL.createObjectURL(new Blob([b64 ? Uint8Array.from(atob(c), (x) => x.charCodeAt()) : decodeURIComponent(c)], {{ type: 'text/javascript' }})) + '"');
       document.open(); document.write('<!doctype html><script nonce="' + nonce + '">' + {json.dumps(olha)} + '<' + '/script>' + h); document.close(); 1"""); time.sleep(float(args[1]))
-    print(usa("evaluate", script='JSON.stringify(window.__sonda, null, 1)'))
+    print(usa("evaluate", script='JSON.stringify(window.__sonda ?? sessionStorage.__sonda ?? null, null, 1)'))
     for s in extra: print("--", s[:80]); s = open(os.path.join(aqui, s), encoding="utf-8").read() if s.endswith(".js") else s; print(usa("evaluate", script=s))
     print("-- texto"); print(usa("read")[:1500])
 p.kill(); log.seek(0); vistos = {}

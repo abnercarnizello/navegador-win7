@@ -26,7 +26,7 @@ jobs:
           echo GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
       - shell: bash
         run: |
-          python -u .github/sonda/sonda.py navegador/navegador.exe 20 https://login.live.com/ -- arvore.js 2>&1 | cut -c1-9000 | sed 's/^/SONDA /'
+          python -u .github/sonda/sonda.py navegador/navegador.exe 20 https://login.live.com/ -- anima.js 2>&1 | cut -c1-9000 | sed 's/^/SONDA /'
       - if: ${{ !cancelled() }}
         shell: bash
         run: |
