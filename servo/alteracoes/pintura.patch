@@ -15,7 +15,7 @@ index 5db6f90..c987d74 100644
  
  /// Credentials to use in an HTTP authentication challenge.
 diff --git a/engine/servo-paint-api/rendering_context.rs b/engine/servo-paint-api/rendering_context.rs
-index 3d85b05..320f736 100644
+index 3d85b05..d3cd4cb 100644
 --- a/engine/servo-paint-api/rendering_context.rs
 +++ b/engine/servo-paint-api/rendering_context.rs
 @@ -72,6 +72,16 @@ pub trait RenderingContext {
@@ -98,7 +98,7 @@ index 3d85b05..320f736 100644
      fn present_bound_surface(&self) -> Result<(), Error> {
          self.device
              .borrow()
-@@ -380,7 +419,27 @@ impl RenderingContext for SoftwareRenderingContext {
+@@ -380,7 +419,28 @@ impl RenderingContext for SoftwareRenderingContext {
  pub struct WindowRenderingContext {
      /// The inner size of the window in physical pixels which excludes OS decorations.
      size: Cell<PhysicalSize<u32>>,
@@ -121,13 +121,14 @@ index 3d85b05..320f736 100644
 +        // The last one leaves it to the context, as ever.
 +        if Rc::strong_count(&self.surfman_context) > 1 && self.show_window().is_ok() {
 +            let _ = self.take_window();
-+            self.surfman_context.windows.borrow_mut().current = 0;
++            // No window has it now, so the next to draw takes its own surface back.
++            self.surfman_context.windows.borrow_mut().current = usize::MAX;
 +        }
 +    }
  }
  
  impl WindowRenderingContext {
-@@ -436,10 +495,40 @@ impl WindowRenderingContext {
+@@ -436,10 +496,40 @@ impl WindowRenderingContext {
  
          Ok(Self {
              size: Cell::new(size),
@@ -169,7 +170,7 @@ index 3d85b05..320f736 100644
      pub fn offscreen_context(
          self: &Rc<Self>,
          size: PhysicalSize<u32>,
-@@ -503,10 +592,12 @@ impl WindowRenderingContext {
+@@ -503,10 +593,12 @@ impl WindowRenderingContext {
  
  impl RenderingContext for WindowRenderingContext {
      fn prepare_for_rendering(&self) {
@@ -182,7 +183,7 @@ index 3d85b05..320f736 100644
          self.surfman_context.read_to_image(source_rectangle)
      }
  
-@@ -515,7 +606,8 @@ impl RenderingContext for WindowRenderingContext {
+@@ -515,7 +607,8 @@ impl RenderingContext for WindowRenderingContext {
      }
  
      fn resize(&self, size: PhysicalSize<u32>) {
@@ -192,7 +193,7 @@ index 3d85b05..320f736 100644
              Ok(..) => self.size.set(size),
              Err(error) => warn!("Error resizing surface: {error:?}"),
          }
-@@ -523,12 +615,14 @@ impl RenderingContext for WindowRenderingContext {
+@@ -523,12 +616,14 @@ impl RenderingContext for WindowRenderingContext {
  
      #[servo_tracing::instrument(skip_all, name = "WindowRenderingContext::present")]
      fn present(&self) {

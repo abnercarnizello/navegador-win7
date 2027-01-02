@@ -14,6 +14,7 @@ mod flash;
 mod imprimir;
 mod sistema;
 mod teclas;
+mod uso;
 /// Onde o printing.rs do Sanderling procura a janela.
 mod window {
     pub use winit::window::Window;
@@ -123,8 +124,8 @@ fn relatar_memoria(servo: &Servo, coberta: bool) -> Option<Instant> {
         let mut t = String::new();
         for p in r.into_iter().flat_map(|r| r.results) {
             t += &format!("## processo {} principal={}\n", p.pid, p.is_main_process);
-            if let Some((ram, privada, cpu)) = sistema::uso(p.pid as u32) {
-                TOTAIS.lock().unwrap().push_str(&format!("processo {}: na RAM {ram} MB, reservada {privada} MB, processador {cpu:.1} s, coberta {coberta}\n", p.pid));
+            if let Some(u) = uso::uso(p.pid as u32) {
+                TOTAIS.lock().unwrap().push_str(&format!("processo {}: na RAM {} MB, reservada {} MB, processador {:.1} s, coberta {coberta}\n", p.pid, u.ram >> 20, u.reservado >> 20, u.segundos));
             }
             p.reports.iter().for_each(|x| t += &format!("{}\t{:?}\t{}\n", x.size / 1024, x.kind, x.path.iter().map(|p| sem(p)).collect::<Vec<_>>().join("/")));
         }

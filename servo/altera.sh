@@ -8,4 +8,4 @@ git -C motor/base fetch -q --depth 1 "${BASE:-https://github.com/sanderlingbrows
 git -C motor/base checkout -q FETCH_HEAD
 shopt -s nullglob; for p in alteracoes/*.patch; do git -C motor/base apply "$PWD/$p"; done
 # Do navegador completo: o Flash, o calendário e a Cache API são os mesmos do motor, e o ícone é o nosso.
-cp motor/src/{flash.rs,flash.js,campos.js,caches.js} motor/base/src/; cp ../recursos/navegador.ico motor/base/packaging/
+cp motor/src/{uso.rs,flash.rs,flash.js,campos.js,caches.js} motor/base/src/; cp ../recursos/navegador.ico motor/base/packaging/

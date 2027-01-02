@@ -252,7 +252,7 @@ index 9709502..4c783f1 100644
          let scale = self.window.scale_factor();
          let anchor = self.with_view(|view, _| strip::scaled(view.menu_area(), scale));
 diff --git a/src/browser/settings_page.rs b/src/browser/settings_page.rs
-index 232ed0e..118a624 100644
+index 232ed0e..2531505 100644
 --- a/src/browser/settings_page.rs
 +++ b/src/browser/settings_page.rs
 @@ -20,6 +20,7 @@ use super::{App, Browser};
@@ -263,7 +263,16 @@ index 232ed0e..118a624 100644
  use crate::{address as addresses, default_browser, files, private};
  
  /// Has the page ask for everything again. Does nothing in one that is still loading.
-@@ -70,6 +71,12 @@ enum Change {
+@@ -54,6 +55,8 @@ enum Wish {
+     Extension(Value),
+     CheckForUpdates,
+     Restart,
++    /// O que a página de diagnóstico mostra das escolhas.
++    Diagnostico,
+ }
+ 
+ #[derive(Deserialize)]
+@@ -70,6 +73,12 @@ enum Change {
      InterfaceSize(f64),
      ReopenTabs(bool),
      AdBlocking(bool),
@@ -276,7 +285,7 @@ index 232ed0e..118a624 100644
      PopUpBlocking(bool),
      KeepHistory(bool),
      GuessLinks(bool),
-@@ -88,6 +95,7 @@ enum List {
+@@ -88,6 +97,7 @@ enum List {
      AdsAllowedOn,
      PopUpsAllowedOn,
      LocalNetworkAllowedOn,
@@ -284,7 +293,33 @@ index 232ed0e..118a624 100644
  }
  
  impl App {
-@@ -226,6 +234,26 @@ impl Browser {
+@@ -121,7 +131,7 @@ impl Browser {
+         if private::is_private() {
+             return self.open_window(Some(url), false);
+         }
+-        let is_settings = |index: &usize| self.tabs.url_at(*index).is_some_and(|url| is_own(&url));
++        let is_settings = |index: &usize| self.tabs.url_at(*index).is_some_and(|url| is_own(&url) && url.host_str() == address("").host_str());
+         let open = (0..self.tabs.count()).find(is_settings);
+         if let Some(index) = open {
+             self.tabs.activate(index);
+@@ -140,6 +150,7 @@ impl Browser {
+                 self.settings_state()
+             }
+             Ok(Wish::Sites) => self.stored_sites(),
++            Ok(Wish::Diagnostico) => self.diagnostico(),
+             Ok(Wish::Extensions) => self.extension_list(),
+             Ok(Wish::ExtensionMoves) => self.extension_moves(),
+             Ok(wish) => match self.fulfil(wish) {
+@@ -154,7 +165,7 @@ impl Browser {
+     fn fulfil(&mut self, wish: Wish) -> Result<(), String> {
+         match wish {
+             // The others have answers of their own.
+-            Wish::Get | Wish::Sites | Wish::Extensions | Wish::ExtensionMoves => {}
++            Wish::Get | Wish::Sites | Wish::Extensions | Wish::ExtensionMoves | Wish::Diagnostico => {}
+             Wish::Extension(wish) => self.extension_wish(&wish),
+             Wish::Set(change) => self.change_setting(change),
+             Wish::Add(list, typed) => self.add_to_list(list, &typed)?,
+@@ -226,6 +237,26 @@ impl Browser {
                  self.settings.ad_blocking = (!is_on).then_some(false);
                  self.ad_choices_changed();
              }
@@ -311,7 +346,7 @@ index 232ed0e..118a624 100644
              Change::PopUpBlocking(is_on) => {
                  self.settings.pop_up_blocking = (!is_on).then_some(false);
                  self.pop_up_choices_changed();
-@@ -236,7 +264,7 @@ impl Browser {
+@@ -236,7 +267,7 @@ impl Browser {
              }
              Change::UsageReport(is_on) => self.count_usage(is_on),
              Change::GuessLinks(is_on) => {
@@ -320,7 +355,7 @@ index 232ed0e..118a624 100644
                  net::link_guesses::turn(is_on);
                  self.save_settings();
              }
-@@ -265,6 +293,11 @@ impl Browser {
+@@ -265,6 +296,11 @@ impl Browser {
          }
      }
  
@@ -332,7 +367,7 @@ index 232ed0e..118a624 100644
      /// Puts the browser's own interface into the size that is set. Pages stay as large as they are.
      pub(super) fn resize_interface(&mut self) {
          if self.window.set_interface_size(self.settings.interface_size()) {
-@@ -288,6 +321,7 @@ impl Browser {
+@@ -288,6 +324,7 @@ impl Browser {
              List::AdsAllowedOn => &mut self.settings.ads_allowed_on,
              List::PopUpsAllowedOn => &mut self.settings.pop_ups_allowed_on,
              List::LocalNetworkAllowedOn => &mut self.settings.local_network_allowed_on,
@@ -340,7 +375,7 @@ index 232ed0e..118a624 100644
              List::StartPages => unreachable!("these are addresses"),
          }
      }
-@@ -324,7 +358,7 @@ impl Browser {
+@@ -324,7 +361,7 @@ impl Browser {
  
      fn list_changed(&mut self, list: List) {
          match list {
@@ -349,7 +384,30 @@ index 232ed0e..118a624 100644
              List::AdsAllowedOn => self.ad_choices_changed(),
              List::PopUpsAllowedOn => self.pop_up_choices_changed(),
              List::LocalNetworkAllowedOn => {
-@@ -393,7 +427,6 @@ impl Browser {
+@@ -387,13 +424,29 @@ impl Browser {
+         Value::Array(sites.collect())
+     }
+ 
++    fn diagnostico(&self) -> Value {
++        json!({
++            "doh": match privacy::dns(&self.settings) {
++                Dns::System => "o do Windows",
++                Dns::Encrypted => "1.1.1.1 ligado",
++                Dns::OnlyEncrypted => "1.1.1.1 ligado, sem outro",
++            },
++            "proxy": match self.settings.warp {
++                Some(port) if privacy::is_warp_there(port) => "WARP ligado",
++                Some(_) => "WARP ligado, mas o app não atende",
++                None => "o do Windows",
++            },
++            "isolamento": if super::has_sandbox() { "ligado, um processo por site" } else { "desligado" },
++            "bloqueados": null,
++        })
++    }
++
+     fn settings_state(&self) -> Value {
+         let settings = &self.settings;
+         let engines =
              SEARCH_ENGINES.map(|(name, address)| json!({ "name": name, "address": address }));
          let folder = (self.downloads.as_ref().map(|downloads| downloads.folder()))
              .or_else(downloads::folder);
@@ -357,7 +415,7 @@ index 232ed0e..118a624 100644
          json!({
              "version": name_of_this_version(),
              // Null where the system cannot be asked.
-@@ -412,11 +445,19 @@ impl Browser {
+@@ -412,11 +465,19 @@ impl Browser {
              "start_pages": settings.start_pages,
              "ad_blocking": self.ad_blocker.is_on(),
              "ads_allowed_on": settings.ads_allowed_on,
@@ -378,7 +436,7 @@ index 232ed0e..118a624 100644
              // Null in copies that do not count, which get no switch.
              "usage_report": self.can_count_usage().then(|| self.counts_usage()),
              "sleep_after_minutes": settings.sleep_after().map_or(0.0, |time| time.as_secs_f32() / 60.0),
-@@ -424,14 +465,7 @@ impl Browser {
+@@ -424,14 +485,8 @@ impl Browser {
              "sandbox": settings.sandbox.unwrap_or(true),
              "downloads": folder,
              "can_import": self.data.is_some(),
@@ -391,9 +449,260 @@ index 232ed0e..118a624 100644
 -                "is_busy": self.downloads_view.is_some_and(|view| view.is_running),
 -            })),
 +            "updates": null,
++            "tem_diagnostico": crate::diagnostico::existe(),
          })
      }
  }
+diff --git a/src/diagnostico.rs b/src/diagnostico.rs
+new file mode 100644
+index 0000000..afb92bd
+--- /dev/null
++++ b/src/diagnostico.rs
+@@ -0,0 +1,244 @@
++//! navegador-win7: a página de diagnóstico, em `navegador://diagnostico/`. Ela é o arquivo diagnostico.html ao lado do programa, se estiver lá,
++//! e só nesse endereço existe `navegadorDiagnostico.medir()`, que diz como o navegador e este PC estão. Não diz que páginas estão abertas,
++//! nem nomes, nem endereços de rede.
++
++use std::path::PathBuf;
++use std::time::{Duration, Instant};
++
++use serde_json::{Value, json};
++
++use crate::uso::uso;
++
++pub const HOST: &str = "diagnostico";
++/// Onde a página pede a medida.
++pub const MEDE: &str = "/_medir";
++const AUSENTE: &str = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Diagnóstico</title><p>Falta o arquivo diagnostico.html ao lado do navegador.exe.";
++/// Vem antes de tudo na página.
++const OBJETO: &str = "<script>window.navegadorDiagnostico = { medir: async (s) => (await fetch('/_medir?' + (Number(s) || 2))).json() }</script>";
++/// A página traz tudo dentro. De fora, só os endereços dos testes de internet e de rastreador; estes, num quadro que não a alcança.
++pub const REGRAS: &str = "default-src 'unsafe-inline' data: blob:; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob: flash: \
++    https://www.google-analytics.com https://securepubads.g.doubleclick.net https://connect.facebook.net https://static.hotjar.com; \
++    connect-src navegador://diagnostico data: blob: flash: https://one.one.one.one https://example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
++
++fn arquivo() -> Option<PathBuf> {
++    Some(std::env::current_exe().ok()?.with_file_name("diagnostico.html")).filter(|a| a.is_file())
++}
++
++/// Se dá para abrir.
++pub fn existe() -> bool {
++    arquivo().is_some()
++}
++
++pub fn pagina() -> String {
++    let Some(pagina) = arquivo().and_then(|a| std::fs::read_to_string(a).ok()) else {
++        return AUSENTE.into();
++    };
++    // Depois do doctype, para a página não mudar de modo.
++    let pagina = pagina.trim_start_matches('\u{feff}');
++    let fim = pagina.get(..9).filter(|d| d.eq_ignore_ascii_case("<!doctype")).and_then(|_| pagina.find('>')).map_or(0, |f| f + 1);
++    format!("{}{OBJETO}{}", &pagina[..fim], &pagina[fim..])
++}
++
++/// Espera os segundos pedidos, de 2 a 15, e diz o que mediu neles. Fica parado: não chamar na linha das janelas.
++pub fn mede(pedido: &str, interno: Value) -> Value {
++    let segundos = pedido.parse().unwrap_or(2.0_f64).clamp(2.0, 15.0);
++    let ids = || std::iter::once(std::process::id()).chain(sanderling::memory::page_processes());
++    let antes: Vec<_> = ids().map(|id| (id, uso(id).map(|u| u.segundos))).collect();
++    let (comeco, pc_antes) = (Instant::now(), pc::processador());
++    std::thread::sleep(Duration::from_secs_f64(segundos));
++    let passou = comeco.elapsed().as_secs_f64();
++    let mb = |bytes: u64| (bytes as f64 / 104857.6).round() / 10.0;
++    let processos: Vec<_> = ids()
++        .filter_map(|id| {
++            let u = uso(id)?;
++            let gasto = antes.iter().find(|(a, _)| *a == id).and_then(|(_, s)| *s).map(|s| ((u.segundos - s) / passou * 1000.0).round() / 10.0);
++            Some(json!({ "papel": if id == std::process::id() { "janela" } else { "pagina" }, "ram": mb(u.ram), "reservado": mb(u.reservado), "nucleo": gasto }))
++        })
++        .collect();
++    let cpu = pc_antes.zip(pc::processador()).map(|((livre, tudo), (l, t))| (100.0 * (1.0 - (l - livre) as f64 / (t - tudo).max(1) as f64)).round());
++    json!({
++        "fonte": "interno",
++        "navegador": { "pacote": pacote(), "processos": processos },
++        "agora": { "ram_livre": pc::ram().map(|(livre, _)| livre >> 20), "cpu": cpu, "outros": [] },
++        "pc": pc::dados(),
++        "interno": interno,
++    })
++}
++
++fn pacote() -> Option<Value> {
++    use sha2::{Digest, Sha256};
++    let programa = std::env::current_exe().ok()?;
++    let dados = programa.metadata().ok()?;
++    let data: chrono::DateTime<chrono::Local> = dados.modified().ok()?.into();
++    let mut marca = Sha256::new();
++    std::io::copy(&mut std::fs::File::open(&programa).ok()?, &mut marca).ok()?;
++    let marca: String = marca.finalize().iter().take(6).map(|b| format!("{b:02x}")).collect();
++    Some(json!({ "programa": programa.file_name()?.to_string_lossy(), "versao": env!("CARGO_PKG_VERSION"), "data": data.format("%Y-%m-%d %H:%M").to_string(), "tamanho": dados.len(), "marca": marca }))
++}
++
++/// Só de que tipo é, nunca o endereço.
++#[cfg_attr(not(windows), allow(dead_code))]
++fn tipo_de_dns(endereco: &str) -> &'static str {
++    use std::net::IpAddr;
++    match endereco.parse::<IpAddr>() {
++        Ok(IpAddr::V4(ip)) => match ip.octets() {
++            [1, 1, 1, 1] | [1, 0, 0, 1] => "Cloudflare (1.1.1.1)",
++            [8, 8, 8, 8] | [8, 8, 4, 4] => "Google",
++            [9, 9, 9, _] => "Quad9",
++            [127, ..] => "programa deste PC",
++            _ if ip.is_private() || ip.is_link_local() => "rede interna",
++            _ => "outro",
++        },
++        Ok(IpAddr::V6(ip)) if ip.is_loopback() => "programa deste PC",
++        Ok(IpAddr::V6(ip)) if ip.is_unique_local() || ip.is_unicast_link_local() => "rede interna",
++        _ => "outro",
++    }
++}
++
++#[cfg(windows)]
++mod pc {
++    use std::net::TcpStream;
++    use std::ptr::{null_mut, null};
++    use std::time::Duration;
++
++    use serde_json::{Value, json};
++    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
++    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
++    use windows_sys::Win32::System::Registry::{
++        HKEY, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
++    };
++    use windows_sys::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
++    use windows_sys::Win32::System::Threading::GetSystemTimes;
++
++    fn largo(texto: &str) -> Vec<u16> {
++        texto.encode_utf16().chain([0]).collect()
++    }
++
++    fn texto(chave: &str, nome: &str) -> Option<String> {
++        let (chave, nome, mut lido) = (largo(chave), largo(nome), [0_u16; 512]);
++        let mut bytes = size_of_val(&lido) as u32;
++        // SAFETY: os nomes acabam em zero, e `bytes` diz quanto cabe.
++        let erro = unsafe {
++            RegGetValueW(HKEY_LOCAL_MACHINE, chave.as_ptr(), nome.as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, null_mut(), lido.as_mut_ptr().cast(), &mut bytes)
++        };
++        let lido = String::from_utf16_lossy(lido.split(|u| *u == 0).next()?);
++        (erro == ERROR_SUCCESS && !lido.trim().is_empty()).then(|| lido.trim().to_owned())
++    }
++
++    fn filhas(chave: &str) -> Vec<String> {
++        let (nome, mut aberta, mut achadas): (_, HKEY, _) = (largo(chave), null_mut(), Vec::new());
++        // SAFETY: a chave só é lida se abriu, e é fechada uma vez; `n` diz quanto cabe.
++        unsafe {
++            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, nome.as_ptr(), 0, KEY_ENUMERATE_SUB_KEYS, &mut aberta) != ERROR_SUCCESS {
++                return achadas;
++            }
++            for i in 0..64 {
++                let (mut nome, mut n) = ([0_u16; 256], 256);
++                if RegEnumKeyExW(aberta, i, nome.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut()) != ERROR_SUCCESS {
++                    break;
++                }
++                achadas.push(format!(r"{chave}\{}", String::from_utf16_lossy(&nome[..n as usize])));
++            }
++            RegCloseKey(aberta);
++        }
++        achadas
++    }
++
++    /// O tempo parado e o tempo todo, somados os núcleos.
++    pub fn processador() -> Option<(u64, u64)> {
++        let (mut parado, mut sistema, mut programas) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
++        // SAFETY: os três são lugares para escrever.
++        let deu = unsafe { GetSystemTimes(&mut parado, &mut sistema, &mut programas) } != 0;
++        let n = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
++        // O do sistema inclui o parado.
++        deu.then(|| (n(parado), n(sistema) + n(programas)))
++    }
++
++    /// A RAM livre e a RAM toda.
++    pub fn ram() -> Option<(u64, u64)> {
++        let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
++        // SAFETY: a estrutura diz o tamanho dela.
++        (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some((m.ullAvailPhys, m.ullTotalPhys))
++    }
++
++    pub fn dados() -> Value {
++        const VERSAO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
++        const REDE: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters";
++        let compilacao = texto(VERSAO, "CurrentBuildNumber");
++        // O Windows 11 ainda se chama 10 ali.
++        let novo = compilacao.as_ref().and_then(|c| c.parse().ok()).is_some_and(|c: u32| c >= 22000);
++        let windows = texto(VERSAO, "ProductName").map(|nome| format!("{} ({})", if novo { nome.replace("Windows 10", "Windows 11") } else { nome }, compilacao.as_deref().unwrap_or("?")));
++        let video: Vec<_> = filhas(r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")
++            .iter()
++            .filter_map(|placa| {
++                // A data vem como 9-1-2020, com o mês antes.
++                let data = texto(placa, "DriverDate").and_then(|d| match d.split('-').map(|p| p.parse().ok()).collect::<Option<Vec<u32>>>()?[..] {
++                    [mes, dia, ano] => Some(format!("{ano}-{mes:02}-{dia:02}")),
++                    _ => None,
++                });
++                Some(json!({ "nome": texto(placa, "DriverDesc")?, "driver": texto(placa, "DriverVersion"), "data": data, "erro": null }))
++            })
++            .collect();
++        let antivirus: Vec<_> = filhas(r"SOFTWARE\Microsoft\Security Center\Provider\Av").iter().filter_map(|a| texto(a, "DISPLAYNAME")).collect();
++        let mut dns: Vec<_> = std::iter::once(REDE.to_owned())
++            .chain(filhas(&format!(r"{REDE}\Interfaces")))
++            .filter_map(|rede| texto(&rede, "NameServer").or_else(|| texto(&rede, "DhcpNameServer")))
++            .flat_map(|d| d.split([' ', ',']).filter(|d| !d.is_empty()).map(super::tipo_de_dns).collect::<Vec<_>>())
++            .collect();
++        dns.sort_unstable();
++        dns.dedup();
++        let pasta = std::env::current_exe().ok().and_then(|p| Some(largo(p.parent()?.to_str()?)));
++        let disco = pasta.and_then(|pasta| {
++            let mut livre = 0;
++            // SAFETY: o nome acaba em zero, e os outros dois lugares podem faltar.
++            (unsafe { GetDiskFreeSpaceExW(pasta.as_ptr(), &mut livre, null_mut(), null_mut()) } != 0).then_some(livre >> 30)
++        });
++        let warp = std::env::var_os("ProgramFiles").is_some_and(|p| std::path::Path::new(&p).join(r"Cloudflare\Cloudflare WARP").is_dir());
++        json!({
++            "windows": windows,
++            "ram_total": ram().map(|(_, toda)| toda >> 20),
++            // SAFETY: não recebe nada.
++            "ligado_h": unsafe { GetTickCount64() } / 3_600_000,
++            "processador": texto(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString"),
++            "nucleos": std::thread::available_parallelism().ok().map(|n| n.get()),
++            "video": video,
++            "antivirus": antivirus,
++            "dns": dns,
++            "warp": { "app": warp, "proxy": TcpStream::connect_timeout(&([127, 0, 0, 1], crate::privacy::WARP_PORT).into(), Duration::from_millis(300)).is_ok() },
++            "disco_livre_gb": disco,
++        })
++    }
++}
++
++/// Só para conferir num Linux.
++#[cfg(not(windows))]
++mod pc {
++    use serde_json::{Value, json};
++
++    pub fn processador() -> Option<(u64, u64)> {
++        let tudo: Vec<u64> = std::fs::read_to_string("/proc/stat").ok()?.lines().next()?.split_whitespace().skip(1).filter_map(|n| n.parse().ok()).collect();
++        Some((*tudo.get(3)?, tudo.iter().sum()))
++    }
++
++    pub fn ram() -> Option<(u64, u64)> {
++        let tudo = std::fs::read_to_string("/proc/meminfo").ok()?;
++        let n = |nome: &str| tudo.lines().find(|l| l.starts_with(nome))?.split_whitespace().nth(1)?.parse::<u64>().ok();
++        Some((n("MemAvailable:")? << 10, n("MemTotal:")? << 10))
++    }
++
++    pub fn dados() -> Value {
++        json!({ "ram_total": ram().map(|(_, toda)| toda >> 20), "nucleos": std::thread::available_parallelism().ok().map(|n| n.get()) })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn dns_sem_endereco() {
++        for (endereco, tipo) in [("1.1.1.1", "Cloudflare (1.1.1.1)"), ("10.1.2.3", "rede interna"), ("127.0.2.2", "programa deste PC"), ("200.1.2.3", "outro"), ("fd00::1", "rede interna"), ("x", "outro")] {
++            assert_eq!(tipo_de_dns(endereco), tipo, "{endereco}");
++        }
++    }
++}
 diff --git a/src/extensions/rules.rs b/src/extensions/rules.rs
 index b4a8ce5..a1099a9 100644
 --- a/src/extensions/rules.rs
@@ -468,7 +777,7 @@ index b7eda2b..f017217 100644
  use std::sync::atomic::{AtomicBool, Ordering};
  
 diff --git a/src/main.rs b/src/main.rs
-index 08add5e..022d7c7 100644
+index 08add5e..f928f13 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,3 +1,4 @@
@@ -476,16 +785,18 @@ index 08add5e..022d7c7 100644
  // A program that opens windows, so that Windows does not give it a console.
  #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
  
-@@ -57,6 +58,8 @@ mod text;
+@@ -57,6 +58,10 @@ mod text;
  mod text_field;
  mod text_size;
  mod updates;
 +mod flash;
 +mod privacy;
++mod diagnostico;
++mod uso;
  mod usage;
  mod window;
  
-@@ -70,13 +73,13 @@ use std::path::PathBuf;
+@@ -70,13 +75,13 @@ use std::path::PathBuf;
  use std::process::ExitCode;
  use std::time::Instant;
  
@@ -506,6 +817,38 @@ index 08add5e..022d7c7 100644
  
  fn main() -> ExitCode {
      let started = Instant::now();
+diff --git a/src/memory.rs b/src/memory.rs
+index c4422a6..b15b495 100644
+--- a/src/memory.rs
++++ b/src/memory.rs
+@@ -202,7 +202,7 @@ pub fn set_aside() {
+ 
+ /// The processes that this one has started from its own program, which show pages.
+ #[cfg(windows)]
+-fn page_processes() -> Vec<u32> {
++pub fn page_processes() -> Vec<u32> {
+     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+@@ -239,6 +239,18 @@ fn page_processes() -> Vec<u32> {
+     found
+ }
+ 
++/// Only for a look at it on Linux.
++#[cfg(not(windows))]
++pub fn page_processes() -> Vec<u32> {
++    let own_id = std::process::id().to_string();
++    let is_own = |id: &u32| {
++        let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
++        stat.rsplit(')').next().and_then(|rest| rest.split_whitespace().nth(1)) == Some(&*own_id)
++    };
++    let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
++    all.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).filter(is_own).collect()
++}
++
+ /// Other systems decide by themselves what to compress.
+ #[cfg(not(windows))]
+ pub fn set_aside() {}
 diff --git a/src/privacy.rs b/src/privacy.rs
 new file mode 100644
 index 0000000..182c2d4
@@ -704,7 +1047,7 @@ index 8ce4f90..19bbf46 100644
      pub pop_up_blocking: Option<bool>,
      /// The sites that may open them anyway, such as `example.com`.
 diff --git a/src/settings_page/mod.rs b/src/settings_page/mod.rs
-index 742983d..11817a2 100644
+index 742983d..c5e08d3 100644
 --- a/src/settings_page/mod.rs
 +++ b/src/settings_page/mod.rs
 @@ -1,4 +1,4 @@
@@ -713,16 +1056,18 @@ index 742983d..11817a2 100644
  //! is in `browser/settings_page.rs`.
  //!
  //! It is an ordinary page, so it scrolls, takes text and follows the colours of the system without
-@@ -24,7 +24,7 @@ use servo::{EventLoopWaker, WebViewId};
+@@ -24,7 +24,9 @@ use servo::{EventLoopWaker, WebViewId};
  use tokio::sync::oneshot;
  use url::Url;
  
 -pub const SCHEME: &str = "sanderling";
++use crate::diagnostico;
++
 +pub const SCHEME: &str = "navegador";
  const HOST: &str = "settings";
  /// Where the page asks. The question is the query, as JSON.
  const ASK: &str = "/_ask";
-@@ -34,8 +34,8 @@ const STYLE: &str = include_str!("page.css");
+@@ -34,8 +36,8 @@ const STYLE: &str = include_str!("page.css");
  const SCRIPT: &str = include_str!("page.js");
  
  /// Nothing but its own files. Icons of extensions are in the answers.
@@ -733,21 +1078,120 @@ index 742983d..11817a2 100644
      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
  
  /// The address of a part of the settings, such as "privacy". An empty name is the start.
-@@ -191,11 +191,11 @@ mod tests {
+@@ -97,6 +99,30 @@ impl SettingsPage {
+         }
+         answered
+     }
++
++    /// navegador-win7: a outra página do navegador. Só ela pede a medida; o que vai à janela é sempre a mesma pergunta.
++    fn load_diagnostico<'a>(&'a self, request: &'a mut Request, url: &Url) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
++        let is_document = request.destination == Destination::Document;
++        // As configurações têm um botão para ela.
++        if !is_from(&request.origin, diagnostico::HOST) && !(is_document && is_from(&request.origin, HOST)) {
++            return Box::pin(ready(failure("only the browser opens its own pages")));
++        }
++        if is_document {
++            return Box::pin(ready(respond(request, &diagnostico::pagina(), "text/html; charset=utf-8", diagnostico::REGRAS)));
++        }
++        let (diagnostico::MEDE, Some(tab)) = (url.path(), request.target_webview_id) else {
++            return Box::pin(ready(failure("there is no such file")));
++        };
++        let interno = self.ask(tab, Value::from("diagnostico"));
++        let segundos = url.query().unwrap_or_default().to_owned();
++        Box::pin(async move {
++            let interno = interno.await.unwrap_or_default();
++            match tokio::task::spawn_blocking(move || diagnostico::mede(&segundos, interno)).await {
++                Ok(medida) => respond(request, &medida.to_string(), "application/json", diagnostico::REGRAS),
++                Err(_) => failure("nobody has answered"),
++            }
++        })
++    }
+ }
+ 
+ impl ProtocolHandler for SettingsPage {
+@@ -107,18 +133,22 @@ impl ProtocolHandler for SettingsPage {
+         _: &FetchContext,
+     ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
+         let url = request.current_url();
+-        if url.host_str() != Some(HOST) || !is_from_here(&request.origin) {
++        if url.host_str() == Some(diagnostico::HOST) {
++            return self.load_diagnostico(request, url.as_url());
++        }
++        if url.host_str() != Some(HOST) || !is_from(&request.origin, HOST) {
+             return Box::pin(ready(failure("only the browser opens its own pages")));
+         }
+         if request.destination == Destination::Document {
+-            return Box::pin(ready(respond(request, PAGE, "text/html; charset=utf-8")));
++            return Box::pin(ready(respond(request, PAGE, "text/html; charset=utf-8", POLICY)));
+         }
+         match url.path() {
+-            "/page.css" => Box::pin(ready(respond(request, STYLE, "text/css; charset=utf-8"))),
++            "/page.css" => Box::pin(ready(respond(request, STYLE, "text/css; charset=utf-8", POLICY))),
+             "/page.js" => Box::pin(ready(respond(
+                 request,
+                 SCRIPT,
+                 "text/javascript; charset=utf-8",
++                POLICY,
+             ))),
+             ASK => {
+                 let question = percent_decode_str(url.query().unwrap_or_default());
+@@ -130,7 +160,7 @@ impl ProtocolHandler for SettingsPage {
+                 let answered = self.ask(tab, question);
+                 Box::pin(async move {
+                     match answered.await {
+-                        Ok(answer) => respond(request, &answer.to_string(), "application/json"),
++                        Ok(answer) => respond(request, &answer.to_string(), "application/json", POLICY),
+                         Err(_) => failure("nobody has answered"),
+                     }
+                 })
+@@ -151,24 +181,24 @@ impl ProtocolHandler for SettingsPage {
+ 
+ /// Whether the page itself asks, or the browser for it. The engine gives a page that the browser
+ /// opens the origin of its own address.
+-fn is_from_here(origin: &Origin) -> bool {
++fn is_from(origin: &Origin, page: &str) -> bool {
+     match origin {
+         Origin::Origin(origin) => {
+             origin.scheme() == Some(SCHEME)
+-                && origin.host().is_some_and(|host| host.to_string() == HOST)
++                && origin.host().is_some_and(|host| host.to_string() == page)
+         }
+         Origin::Client => false,
+     }
+ }
+ 
+-fn respond(request: &Request, body: &str, mime: &'static str) -> Response {
++fn respond(request: &Request, body: &str, mime: &'static str, policy: &'static str) -> Response {
+     let timing = ResourceFetchTiming::new(request.timing_type());
+     let mut response = Response::new(request.current_url(), timing);
+     *response.body.lock() = ResponseBody::Done(body.into());
+     response.status = StatusCode::OK.into();
+     for (name, value) in [
+         (CONTENT_TYPE, mime),
+-        (CONTENT_SECURITY_POLICY, POLICY),
++        (CONTENT_SECURITY_POLICY, policy),
+         (CACHE_CONTROL, "no-store"),
+     ] {
+         response
+@@ -191,22 +221,22 @@ mod tests {
      #[test]
      fn only_from_here() {
          let origin = |url: &str| Origin::Origin(ServoUrl::parse(url).unwrap().origin());
 -        assert!(is_from_here(&origin("sanderling://settings/privacy")));
-+        assert!(is_from_here(&origin("navegador://settings/privacy")));
++        assert!(is_from(&origin("navegador://settings/privacy"), HOST));
          for other in [
              "https://settings/",
              "chrome-extension://settings/a.html",
 -            "sanderling://other/",
-+            "navegador://other/",
++            "navegador://diagnostico/",
              "data:text/html,a",
          ] {
-             assert!(!is_from_here(&origin(other)), "{other}");
-@@ -205,8 +205,8 @@ mod tests {
+-            assert!(!is_from_here(&origin(other)), "{other}");
++            assert!(!is_from(&origin(other), HOST), "{other}");
+         }
+-        assert!(!is_from_here(&Origin::Client));
++        assert!(!is_from(&Origin::Client, HOST));
+     }
  
      #[test]
      fn addresses() {
@@ -759,7 +1203,7 @@ index 742983d..11817a2 100644
      }
  }
 diff --git a/src/settings_page/page.js b/src/settings_page/page.js
-index 4b61cc7..f3d1799 100644
+index 4b61cc7..2dda749 100644
 --- a/src/settings_page/page.js
 +++ b/src/settings_page/page.js
 @@ -10,7 +10,6 @@ const PARTS = [
@@ -847,6 +1291,16 @@ index 4b61cc7..f3d1799 100644
 +    ),
    );
    return parts;
+ }
+@@ -546,6 +600,9 @@ function performance() {
+         [...all.filter(([, value]) => value), ...all.filter(([, value]) => !value)],
+       ),
+       toggle("webgl", "3D graphics (WebGL)", "Counts from the next start."),
++      ...(state.tem_diagnostico
++        ? [row("Diagnóstico", "Memória, processador, vídeo, rede e privacidade neste PC.", make("button", { onclick: () => location.assign("navegador://diagnostico/") }, "Abrir"))]
++        : []),
+     ),
+   ];
  }
 diff --git a/src/start_page/mod.rs b/src/start_page/mod.rs
 index f15e2a4..4dfe77b 100644

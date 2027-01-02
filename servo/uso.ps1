@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 O que só aparece usando: a tecla de acento do teclado brasileiro (ABNT2), num campo comum e num de senha, contra o que o próprio
-Windows escreveu; e a memória e o processador numa página que nunca para, com a janela à vista e coberta.
+Windows escreveu; a janela principal, que tem de continuar desenhando depois que uma aberta por ela fecha; e a memória e o processador numa página que nunca para, com a janela à vista e coberta.
 Uso: uso.ps1 <pasta do motor> [-SoMede]. Precisa de um servidor em 127.0.0.1:8765 na raiz com a pasta ramo/servo.
 #>
 param([Parameter(Mandatory)][string]$Motor, [switch]$SoMede)
@@ -62,6 +62,13 @@ if (-not $SoMede) {
         $veio = ($titulo -split '\|')[$i++]
         if ($veio -eq $certo) { "ok    acento em campo $c" } else { $falhou = $true; "FALHA acento em campo ${c}: $veio" }
     }
+    Fecha
+    $p = Abre 'janela.html'; Start-Sleep 12; $p.Refresh(); $null = [T]::GetWindowRect($p.MainWindowHandle, $r)
+    $x = [int](($r[0] + $r[2]) / 2); $y = [int](($r[1] + $r[3]) / 2); $ponto = [Drawing.Bitmap]::new(1, 1); $tela = [Drawing.Graphics]::FromImage($ponto)
+    function Cor { $tela.CopyFromScreen($x, $y, 0, 0, $ponto.Size); $ponto.GetPixel(0, 0).Name }
+    $antes = Cor; $null = [T]::SetCursorPos($x, $y); [T]::mouse_event(2, 0, 0, 0, 0); [T]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 10
+    $p.Refresh(); $cor = Cor
+    if ($cor -eq 'ff00ff00') { 'ok    a janela principal desenha depois que a outra fecha' } else { $falhou = $true; "FALHA janela principal: $antes antes, $cor depois, título $($p.MainWindowTitle)" }
     Fecha
 }
 $null = Abre 'viva.html'; Start-Sleep 75
