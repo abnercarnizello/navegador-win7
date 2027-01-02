@@ -57,7 +57,7 @@ index dd65ce1..0ada549 100644
                  if due_at > now {
                      next = Some(next.map_or(due_at, |next: Instant| next.min(due_at)));
 diff --git a/engine/servo-constellation/gateway.rs b/engine/servo-constellation/gateway.rs
-index b6f87ae..5ac4a65 100644
+index b6f87ae..7bc6eb3 100644
 --- a/engine/servo-constellation/gateway.rs
 +++ b/engine/servo-constellation/gateway.rs
 @@ -508,6 +508,18 @@ impl Rights {
@@ -79,7 +79,20 @@ index b6f87ae..5ac4a65 100644
      /// Whether the process may have the data of the site at this address, such as its cookies.
      fn owns(&self, url: &ServoUrl) -> bool {
          self.is_right_kind_for(url) && self.can_have(&url.origin())
-@@ -693,7 +705,7 @@ impl Rights {
+@@ -607,7 +619,11 @@ impl Rights {
+         let client = request.client.as_ref();
+         let is_referrer_right = self.may_refer(&request.referrer) ||
+             referrer_url(&request.referrer)
+-                .is_some_and(|url| starter.referrer.as_ref() == Some(&url.origin()));
++                .is_some_and(|url| {
++                    starter.referrer.as_ref() == Some(&url.origin()) ||
++                        // navegador-win7: a origem de um arquivo é outra a cada vez. Sem isto, link de página salva não abria.
++                        url.scheme() == "file" && starter.referrer.as_ref().is_some_and(|origin| !origin.is_tuple())
++                });
+         is_origin_right(&request.origin) &&
+             client.is_none_or(|client| is_origin_right(&client.origin)) &&
+             is_referrer_right &&
+@@ -693,7 +709,7 @@ impl Rights {
              WebStorageThreadMsg::GetItem(_, _, _, origin, _) |
              WebStorageThreadMsg::SetItem(_, _, _, origin, _, _) |
              WebStorageThreadMsg::RemoveItem(_, _, _, origin, _) |
@@ -88,7 +101,7 @@ index b6f87ae..5ac4a65 100644
              WebStorageThreadMsg::Clone { .. } => true,
              WebStorageThreadMsg::ListOrigins(..) |
              WebStorageThreadMsg::ClearDataForSites(..) |
-@@ -721,13 +733,13 @@ impl Rights {
+@@ -721,13 +737,13 @@ impl Rights {
                  SyncOperation::DeleteDatabase(_, origin, ..) |
                  SyncOperation::Version(_, origin, ..) |
                  SyncOperation::AbortPendingUpgrades { origin, .. } |
@@ -104,7 +117,7 @@ index b6f87ae..5ac4a65 100644
              IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
              IndexedDBThreadMsg::CollectMemoryReport(_) => false,
          }
-@@ -737,7 +749,7 @@ impl Rights {
+@@ -737,7 +753,7 @@ impl Rights {
          match message {
              ClientStorageThreadMessage::Persisted { origin, .. } |
              ClientStorageThreadMessage::Persist { origin, .. } |
@@ -113,7 +126,7 @@ index b6f87ae..5ac4a65 100644
              // Only the browser itself and its managers of databases and caches use these.
              ClientStorageThreadMessage::ObtainBottleMap { .. } |
              ClientStorageThreadMessage::CreateDatabase { .. } |
-@@ -753,7 +765,7 @@ impl Rights {
+@@ -753,7 +769,7 @@ impl Rights {
              CacheStorageThreadMessage::HasCache { origin, .. } |
              CacheStorageThreadMessage::OpenCache { origin, .. } |
              CacheStorageThreadMessage::Keys { origin, .. } |

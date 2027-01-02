@@ -12,6 +12,10 @@ const antes = (() => { try { const a = localStorage.id ?? ""; localStorage.id = 
   const w = new Worker(URL.createObjectURL(new Blob([`let novo = "ja"; try { const p = indexedDB.open("w"); p.onupgradeneeded = () => novo = "novo"; p.onsuccess = () => postMessage(novo); p.onerror = () => postMessage("negado") } catch (e) { postMessage("negado") }`])));
   const operario = await new Promise(r => { w.onmessage = e => r(e.data); w.onerror = () => r("erro") });
   await fetch("/diz?quem=quadro&guardado=" + antes + "&banco=" + banco + "&operario=" + operario + "&js=" + encodeURIComponent(document.cookie));
+  const f = document.createElement("iframe"); f.sandbox = "allow-scripts";
+  f.srcdoc = `<script>fetch("flash:/ruffle.js").then(r => r.text()).then(() => parent.postMessage("flash", "*"), () => parent.postMessage("nada", "*"))<\\/script>`;
+  const flash = new Promise(r => onmessage = e => r(e.data)); document.body.append(f);
+  await fetch("/diz?quem=flash&veio=" + await flash);
   parent.postMessage("pronto", "*");
 })()</script>"""
 def pagina(proxima):
@@ -63,6 +67,7 @@ confere("os códigos de rastreio saem do endereço", any(v["pedido"] == "/dois?x
 confere("outro site só sabe de que site se veio", all(v["de"] in ("", f"http://c.localhost:{PORTA}/") for v in vistos if v["pedido"].startswith("/tres")), [v["de"] for v in vistos])
 confere("pede que não vendam os dados", all(v["gpc"] == "1" for v in vistos))
 confere("diz ser o que muitos são", {v["ua"] for v in vistos} == {"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"}, {v["ua"] for v in vistos})
+confere("página sem endereço não alcança o Flash, que denunciaria o navegador", {q["veio"] for q in diz("flash")} == {"nada"}, diz("flash"))
 d = diz("pagina")[1]
 confere("núcleos e placa de vídeo são os de todos", d["nucleos"] in "24" and d["video"] in ("", "Intel(R)%20HD%20Graphics%2C%20or%20similar"), d)
 confere("o desenho da tela muda de uma vez para outra", len(set(telas)) == 2, telas)
@@ -107,16 +112,17 @@ com_warp(False, "loja.example", False)
 confere("com o WARP caído, nada sai por fora", not vistos, vistos)
 com_warp(False, "a.localhost", True)
 confere("com o WARP caído, o que é deste computador abre", fim.is_set(), vistos)
-# Os geradores são páginas salvas no computador, e guardam os textos prontos em localStorage.
+# Os geradores são páginas salvas no computador, e guardam os textos prontos em localStorage. De lá se vai para um site por link.
 pasta = tempfile.mkdtemp(); arquivo = os.path.join(pasta, "gerador.html")
 with open(arquivo, "w") as f: f.write("<script>const antes = localStorage.g ?? ''; localStorage.g = 'G'; location = 'http://a.localhost:%d/guardado?' + antes</script>" % PORTA)
 for vez in (1, 2):
     vistos.clear()
     p = subprocess.Popen([sys.argv[1], "file:///" + arquivo.replace("\\", "/").lstrip("/")], env={**os.environ, "XDG_DATA_HOME": pasta, "LOCALAPPDATA": pasta})
-    for _ in range(60):
+    for _ in range(40):
         time.sleep(.5)
         if any(v["pedido"].startswith("/guardado") for v in vistos): break
-    time.sleep(4); p.terminate(); p.wait(20)
+    time.sleep(3); p.terminate(); p.wait(20)
 confere("o que um gerador guarda fica de uma vez para outra", [v["pedido"] for v in vistos if v["pedido"].startswith("/guardado")] == ["/guardado?G"], vistos)
+confere("o site não fica sabendo que se veio de um arquivo", all("file:" not in v["de"] for v in vistos), vistos)
 shutil.rmtree(pasta, ignore_errors=True)
 sys.exit(bool(falhas))

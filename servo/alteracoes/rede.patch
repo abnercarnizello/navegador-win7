@@ -349,10 +349,20 @@ index 8be74c9..903445e 100644
      }
  }
 diff --git a/engine/servo-net/http_loader.rs b/engine/servo-net/http_loader.rs
-index 2a631ef..324a9ea 100644
+index 2a631ef..8d1fea6 100644
 --- a/engine/servo-net/http_loader.rs
 +++ b/engine/servo-net/http_loader.rs
-@@ -3466,6 +3466,10 @@ fn append_the_fetch_metadata_headers(r: &mut Request) {
+@@ -355,7 +355,8 @@ fn is_schemelessy_same_site(site_a: &ImmutableOrigin, site_b: &ImmutableOrigin)
+ fn strip_url_for_use_as_referrer(mut url: ServoUrl, origin_only: bool) -> Option<ServoUrl> {
+     const MAX_REFERRER_URL_LENGTH: usize = 4096;
+     // Step 2
+-    if url.is_local_scheme() {
++    // navegador-win7: e nenhum site precisa saber que se veio de um arquivo, muito menos de qual.
++    if url.is_local_scheme() || url.scheme() == "file" {
+         return None;
+     }
+     // Step 3-6
+@@ -3466,6 +3467,10 @@ fn append_the_fetch_metadata_headers(r: &mut Request) {
          return;
      }
  

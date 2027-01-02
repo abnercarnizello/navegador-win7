@@ -107,6 +107,17 @@ jobs:
           Move-Item navegador/dados guarda
           python servo/navegador/teste/privacidade.py navegador/navegador.exe
           $r = $LASTEXITCODE; Move-Item guarda navegador/dados; exit $r
+      - name: DNS cifrado e gerador
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          foreach ($t in @('{"dns": "only_encrypted"}', 'https://example.com/', 'Example Domain'), @('{}', ('file:///' + "$PWD/testes/Gerador_teste.html".Replace('\', '/')), 'Laudo sint')) {
+            $t[0] | Set-Content navegador/dados/settings.json
+            $p = Start-Process navegador/navegador.exe $t[1] -PassThru; Start-Sleep 15; $p.Refresh()
+            "$(if ($p.MainWindowTitle -like "$($t[2])*") { 'ok    ' } else { 'FALHA ' })$($t[1].Split('/')[-1]) $($t[0]): $($p.MainWindowTitle)"
+            $p.CloseMainWindow() | Out-Null; Start-Sleep 4; if (-not $p.HasExited) { 'FALHA não fechou sozinho'; Stop-Process $p -Force }
+          }
+          Remove-Item navegador/dados/* -Recurse -Force
       - name: Sites comuns, uma aba para cada
         if: ${{ !cancelled() }}
         shell: pwsh
