@@ -1,0 +1,11 @@
+// Guarda o que dá errado numa página, para sonda.py ler depois.
+(() => {
+  const r = window.__sonda = [], n = (t, e) => { if (r.length < 80) r.push(t + ": " + String(e?.stack || e?.message || e?.name || e).slice(0, 500)); };
+  addEventListener("error", (e) => n(e.target === window ? "erro" : "não carregou", e.error || e.message || e.target?.src || e.target?.href), true);
+  addEventListener("unhandledrejection", (e) => n("promessa", e.reason));
+  for (const c of ["error", "warn"]) { const v = console[c]; console[c] = function (...a) { n("console." + c, a.map((x) => x?.stack || (typeof x === "object" ? JSON.stringify(x)?.slice(0, 200) : x)).join(" ")); return v.apply(this, a); }; }
+  const W = Worker; window.Worker = class extends W { constructor(u, o) { super(u, o); n("worker", u); this.addEventListener("error", (e) => n("erro no worker", `${e.message} ${e.filename}:${e.lineno}`)); } };
+  for (const [C, ms] of [[IDBFactory, ["open", "deleteDatabase"]], [IDBDatabase, ["transaction", "createObjectStore"]], [IDBObjectStore, ["put", "add", "get", "getAll", "delete", "clear", "openCursor", "createIndex", "index", "count", "getAllKeys", "openKeyCursor", "getKey"]], [IDBIndex, ["get", "getAll", "openCursor", "getKey", "count", "getAllKeys", "openKeyCursor"]]])
+    for (const m of ms) { const v = C.prototype[m]; if (!v) { n("falta", C.name + "." + m); continue; }
+      C.prototype[m] = function (...a) { try { const q = v.apply(this, a); q?.addEventListener?.("error", () => n(`idb ${C.name}.${m}(${this.name})`, q.error)); q?.addEventListener?.("abort", () => n(`idb aborta ${C.name}.${m}`, q.error)); return q; } catch (e) { n(`idb lança ${C.name}.${m}(${this.name}, ${typeof a[0]})`, e); throw e; } }; }
+})();

@@ -1,0 +1,33 @@
+# Abre páginas públicas num Windows com um navegador já compilado e diz o que deu errado nelas.
+name: sonda
+on:
+  push:
+    branches: [rust-puro]
+    paths: ['.github/sonda/**', '.github/workflows/sonda.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONUTF8: "1"
+  EXECUCAO: "53303689698"
+jobs:
+  sonda:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh run download "$EXECUCAO" -R "$GITHUB_REPOSITORY" -n navegador -D navegador; rm -rf navegador/dados
+          /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa | tail -1
+          cp /c/msys64/ucrt64/bin/*.dll navegador/
+          echo GALLIUM_DRIVER=llvmpipe >> "$GITHUB_ENV"
+      - shell: bash
+        run: |
+          python -u .github/sonda/sonda.py navegador/navegador.exe 25 https://login.live.com/ 2>&1 | cut -c1-3000 | sed 's/^/SONDA /'
+      - if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python -u .github/sonda/sonda.py navegador/navegador.exe 35 https://web.whatsapp.com/ 2>&1 | cut -c1-3000 | sed 's/^/SONDA /'
